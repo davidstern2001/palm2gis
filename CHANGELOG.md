@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.42.2
+
+**`~` and `{name}` in `project.output_dir`** *(bug fix)*
+
+- `output_dir: '~/gis/{name}'` used to be taken literally: the outputs
+  went to a folder named `~/gis/{name}` under `project.root`. Now `~`
+  is your home directory and `{name}` the project name, so the outputs
+  go to e.g. `/home/<you>/gis/holesovice_adapt`. The same holds for
+  `project.root`; `~` also works in input paths.
+- `$VARIABLES` are expanded too; an unset one, or a `{...}` other than
+  `{name}`, stops with a message instead of creating a strange folder.
+
 ## 0.42.1
 
 **A changed config never rewrites an output by itself** *(changes the

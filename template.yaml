@@ -31,7 +31,9 @@
 project:
     name: 'project_name'         # used for {name} and in log messages
     root: '/storage/data/palm/project_name'   # base for input paths
-    #output_dir: '.'             # where outputs go (relative to root)
+    #output_dir: '.'             # where outputs go: relative to root, or
+    #                            # absolute ('/data/gis/{name}' or
+    #                            # '~/gis/{name}'; ~ = home directory)
     #overwrite: false            # false: keep existing outputs, fill gaps
     #output_crs: null            # CRS every output is WRITTEN in.
                                  # null = input.crs, unchanged.

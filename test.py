@@ -1391,6 +1391,47 @@ def verify_shipped_configs():
     return failures
 
 
+def verify_output_dir_paths(tmp):
+    """project.output_dir / root: ~ is the home directory, {name} the
+    project name; a stray {...} or an unset $VAR is refused."""
+    import os
+    from palm2gis.config import Config, ConfigError
+
+    failures = []
+    d = tmp / "paths_cfg"
+    d.mkdir(exist_ok=True)
+
+    def load(output_dir, root="/data/{name}"):
+        f = d / "c.yaml"
+        f.write_text("project:\n    name: demo\n    root: '{}'\n"
+                     "    output_dir: '{}'\ninput:\n"
+                     "    static_driver: INPUT/s\n    p3d: INPUT/p\n"
+                     .format(root, output_dir))
+        return Config(f)
+
+    home = Path(os.path.expanduser("~"))
+    c = load("~/gis/{name}")
+    check(c.output_dir == home / "gis" / "demo",
+          "paths: output_dir ~/gis/{{name}} -> {}".format(c.output_dir),
+          failures)
+    check(c.root == Path("/data/demo"),
+          "paths: root /data/{{name}} -> {}".format(c.root), failures)
+    check(c.resolve("~/x.nc") == home / "x.nc",
+          "paths: an input path ~/x.nc is in the home directory", failures)
+    check(load("out").output_dir == Path("/data/demo/out"),
+          "paths: a relative output_dir stays under root", failures)
+    for bad, what in (("~/gis/{nme}", "only {name}"),
+                      ("$PALM2GIS_SURELY_UNSET/gis", "not set")):
+        try:
+            load(bad)
+            msg = ""
+        except ConfigError as exc:
+            msg = str(exc)
+        check(what in msg, "paths: output_dir {!r} refused ({})"
+              .format(bad, msg or "accepted"), failures)
+    return failures
+
+
 def verify_time_zones(tmp, out, pipeline_main):
     """time.from / time.to are UTC unless they name a zone, and the
     origin_time offset is honoured rather than dropped."""
@@ -2628,6 +2669,7 @@ def main():
         failures += verify_time_every(tmp, tmp / "out", pipeline_main)
         failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
         failures += verify_shipped_configs()
+        failures += verify_output_dir_paths(tmp)
         failures += verify_fgdb_guard(tmp, pipeline_main)
         failures += verify_multipatch_rows(tmp, tmp / "out", pipeline_main)
 

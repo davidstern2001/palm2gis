@@ -408,6 +408,20 @@ def _deep_merge(base, override):
     return out
 
 
+
+def _expand_path(value, name, key):
+    """project.root / project.output_dir: fill in {name} (the project name)
+    and expand ~ (home directory) and $VARIABLES."""
+    text = str(value).replace("{name}", str(name))
+    if "{" in text or "}" in text:
+        raise ConfigError(f"{key}: only {{name}} can be filled in, "
+                          f"got {value!r}.")
+    text = os.path.expandvars(text)
+    if "$" in text:
+        raise ConfigError(f"{key}: {value!r} uses an environment variable "
+                          f"that is not set.")
+    return Path(text).expanduser()
+
 class ConfigError(Exception):
     pass
 
@@ -477,9 +491,12 @@ class Config:
         self._explicit_basic_state = {
             k: self._cfg[k] is not None
             for k in ("surface_pressure", "pt_surface")}
+        name = self._cfg["project"]["name"]
         root = self._cfg["project"]["root"]
-        self.root = Path(root).resolve() if root else self._path.parent
-        self.output_dir = self.resolve(self._cfg["project"]["output_dir"])
+        self.root = (_expand_path(root, name, "project.root").resolve()
+                     if root else self._path.parent)
+        self.output_dir = self.resolve(_expand_path(
+            self._cfg["project"]["output_dir"], name, "project.output_dir"))
 
         self._validate()
 
@@ -492,13 +509,13 @@ class Config:
 
     # -- paths -------------------------------------------------------------
     def resolve(self, p):
-        """Resolve a path against project.root."""
-        p = Path(p)
+        """Resolve a path against project.root (~ is the home directory)."""
+        p = Path(p).expanduser()
         return p if p.is_absolute() else (self.root / p)
 
     def out_path(self, p):
         """Resolve an output path against project.output_dir."""
-        p = Path(p)
+        p = Path(p).expanduser()
         return p if p.is_absolute() else (self.output_dir / p)
 
     def disp(self, p):

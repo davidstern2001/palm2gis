@@ -105,7 +105,7 @@ python run_palm2gis.py -c config/my_project.yaml -v
 
 ## Files you get back, and how to load them
 
-Everything is written under `project.output_dir` (relative to `project.root`), with the filename given in each output block:
+Everything is written under `project.output_dir`, with the filename given in each output block. A relative `output_dir` is under `project.root`; an absolute one can be anywhere, and `~` (your home directory) and `{name}` (the project name) are filled in, e.g. `output_dir: '~/gis/{name}'`. The folder is created if missing.
 
 | File | Stage | Loading it |
 |------|-------|-----------|
