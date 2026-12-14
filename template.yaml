@@ -161,6 +161,15 @@ surfaces:
         file: null
     all_elements_multipatch:     # MultiPatch shapefile - web ArcGIS
         file: null
+        #layout: columns         # columns: one feature per element, a
+                                 # field per variable and record (small;
+                                 # times in <name>_fields.csv).
+                                 # rows: one feature per element PER
+                                 # RECORD with the time in the fields
+                                 # time ('YYYY-MM-DD hh:mm:ss') and
+                                 # time_num (YYYYMMDDhhmmss), UTC - the
+                                 # ArcGIS Pro time slider works on it;
+                                 # records x larger, 2 GB limit
 
 
 # ---------------------------------------------------------------------

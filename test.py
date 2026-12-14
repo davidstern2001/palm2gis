@@ -1237,6 +1237,101 @@ def verify_fgdb_guard(tmp, pipeline_main):
     return failures
 
 
+def verify_multipatch_rows(tmp, out, pipeline_main):
+    """all_elements_multipatch.layout: rows - one MultiPatch feature per
+    element per record, with the time as text and number, in UTC."""
+    import struct
+    import numpy as _np
+    import pyogrio
+    from palm2gis.steps import surfaces as S
+
+    failures = []
+    # Its own copy of the surface file with real times: verify_fill_times
+    # leaves test_surf's time variable at the fill value on purpose.
+    import shutil as _sh
+    from netCDF4 import Dataset
+    _sh.copy(tmp / "test_surf", tmp / "test_surf_rows")
+    with Dataset(tmp / "test_surf_rows", "a") as nc:
+        nc["time"][:] = [0.0, 600.0, 1200.0]
+    cfg = tmp / "config_mp_rows.yaml"
+    cfg.write_text(
+        (tmp / "config.yaml").read_text()
+        .replace("file_from: test_surf", "file_from: test_surf_rows")
+        .replace("output_dir: ./out", "output_dir: ./out_mp_rows")
+        .replace("  write_multipatch: true",
+                 "  write_multipatch: true\n  multipatch_layout: rows"))
+    rc = pipeline_main(["-c", str(cfg), "--stages", "surfaces"])
+    shp = tmp / "out_mp_rows" / "test_surfaces.shp"
+    check(rc == 0 and shp.exists(), "mp rows: the stage writes it", failures)
+    if rc != 0 or not shp.exists():
+        return failures
+    st = struct.unpack("<i", shp.read_bytes()[32:36])[0]
+    check(st == 31, "mp rows: shape type is MultiPatch (31, got {})"
+          .format(st), failures)
+    rows = pyogrio.read_dataframe(shp)
+    cols = pyogrio.read_dataframe(out / "test_surfaces.shp")
+    n_el, n_rec = len(cols), 3
+    check(len(rows) == n_el * n_rec,
+          "mp rows: one feature per element per record ({} = {} x {})"
+          .format(len(rows), n_el, n_rec), failures)
+    # fixture origin 10:00 +02 = 08:00 UTC, records every 600 s
+    want_t = ["2026-07-15 08:00:00", "2026-07-15 08:10:00",
+              "2026-07-15 08:20:00"]
+    check(sorted(rows["time"].unique()) == want_t
+          and sorted(rows["time_num"].unique()) ==
+          [20260715080000, 20260715081000, 20260715082000],
+          "mp rows: time and time_num carry the UTC record times",
+          failures)
+    check(all(len(c) <= 10 for c in rows.columns),
+          "mp rows: field names fit DBF's 10 characters", failures)
+    # the values per record equal the columns layout's <code>_<nnn>
+    ok = True
+    for n, t in enumerate(want_t):
+        r = rows[rows["time"] == t].sort_values("elem_id")
+        c = cols.sort_values("elem_id")
+        ok &= _np.allclose(r["t_surface"].to_numpy(),
+                           c["t_surf_{:03d}".format(n)].to_numpy())
+    check(ok, "mp rows: values match the columns layout record by record",
+          failures)
+    rings = _shp_multipatch_rings(shp)
+    check(len(rings) == len(rows), "mp rows: every feature has its face",
+          failures)
+    dbf = shp.with_suffix(".dbf").read_bytes()
+    rlen = struct.unpack("<H", dbf[10:12])[0]
+    check(rlen < 200, "mp rows: compact .dbf records ({} bytes)".format(rlen),
+          failures)
+    check(sorted(p.name for p in shp.parent.glob("*.partial*")) == [],
+          "mp rows: no partial files left", failures)
+
+    # 2 GB projection stops the run before the rest is written
+    real = S._SHP_PART_MAX
+    try:
+        S._SHP_PART_MAX = 1000
+        rc = pipeline_main(["-c", str(cfg), "--stages", "surfaces",
+                            "--overwrite"])
+    finally:
+        S._SHP_PART_MAX = real
+    left = sorted(p.name for p in shp.parent.glob("test_surfaces.*")
+                  if p.suffix in (".shp", ".dbf", ".shx"))
+    check(rc != 0 and left == [],
+          "mp rows: a shapefile past 2 GB is refused, nothing left behind "
+          "({})".format(left), failures)
+
+    # the layout setting in the new config layout
+    from palm2gis.layout import LayoutError, _mp_layout
+    check(_mp_layout({"all_elements_multipatch": {"layout": "rows"}})
+          == "rows" and _mp_layout({}) == "columns",
+          "mp rows: layout read from the config, columns by default",
+          failures)
+    try:
+        _mp_layout({"all_elements_multipatch": {"layout": "time"}})
+        ok = False
+    except LayoutError:
+        ok = True
+    check(ok, "mp rows: an unknown layout is refused", failures)
+    return failures
+
+
 def verify_shipped_configs():
     """template.yaml and config/example_minimal.yaml must load under the
     current schema, and the README must show the example as it is."""
@@ -2498,6 +2593,7 @@ def main():
         failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
         failures += verify_shipped_configs()
         failures += verify_fgdb_guard(tmp, pipeline_main)
+        failures += verify_multipatch_rows(tmp, tmp / "out", pipeline_main)
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()

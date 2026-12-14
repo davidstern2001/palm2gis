@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.42.0
+
+**MultiPatch shapefile with the time in it** *(new setting)*
+
+- `surfaces.all_elements_multipatch.layout: rows` writes one MultiPatch
+  feature per element **per record**, each with `rec` and its time in
+  two fields, both UTC: `time`, text `YYYY-MM-DD hh:mm:ss`, and
+  `time_num`, the number `YYYYMMDDhhmmss`. A shapefile has no
+  date-and-time field type, and these are the two forms ArcGIS Pro
+  time-enables directly (Layer Properties -> Time, format
+  `yyyy-MM-dd HH:mm:ss` or `yyyyMMddHHmmss`, time zone UTC), so the time
+  slider works on the shapefile. One field per variable (`theta_surf`,
+  `t_surface`), mapped in `<name>_fields.csv`; NoData -9999.
+- `layout: columns` (the default) is unchanged: one feature per element,
+  a field per variable and record.
+- The rows layout grows with the records, and a shapefile's `.shp` and
+  `.dbf` stop at 2 GB each. Both sizes are projected after the first
+  record; past 2 GB the run stops with a message and leaves nothing
+  behind. Text and integer fields are sized to their content (164
+  instead of 317 bytes per feature in the test).
+- Written as `<name>.partial.shp` and renamed when complete.
+
+**Fixed**
+
+- Replacing a shapefile (`--overwrite`, or a changed config) deleted only
+  the `.shp` and left the old `.dbf`, `.shx`, `.prj` and `.cpg`; a run
+  that then failed left a broken layer. All of them are removed now.
+- The log named the temporary `<name>.partial.gdb` as written; it names
+  the `.gdb`.
+- README: scene layers do support a time slider when published with a
+  time field; the columns layout simply has none.
+
 ## 0.41.1
 
 **File Geodatabase on GDAL older than 3.11** *(fix)*

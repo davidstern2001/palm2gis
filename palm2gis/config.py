@@ -188,6 +188,12 @@ DEFAULTS = {
         # (<var>_<nnn>, map in <name>_fields.csv), NoData -9999.
         "multipatch_to": None,
         "write_multipatch": False,
+        # "columns": one feature per element, one field per variable and
+        # record (the default). "rows": one feature per element per
+        # record, with the time in the fields time ('YYYY-MM-DD
+        # hh:mm:ss') and time_num (YYYYMMDDhhmmss), UTC, which ArcGIS Pro
+        # time-enables directly.
+        "multipatch_layout": "columns",
         # Add `t_surface` - the actual SURFACE (skin) temperature - next
         # to every surface potential temperature (`theta_surface`),
         # converted at each face's own height. If the file already holds
@@ -552,10 +558,17 @@ class Config:
             # A File Geodatabase is a DIRECTORY, not a file, so unlink
             # raises on it. Everything else here is a plain file.
             if path.is_dir():
-                import shutil
                 shutil.rmtree(path, ignore_errors=True)
             else:
                 path.unlink()
+            # A shapefile is several files; a stale .dbf / .shx beside a
+            # new or missing .shp makes a broken layer.
+            if path.suffix.lower() == ".shp":
+                for ext in (".shx", ".dbf", ".prj", ".cpg", ".qix",
+                            ".sbn", ".sbx", ".shp.xml"):
+                    side = path.with_suffix(ext)
+                    if side.exists():
+                        side.unlink()
             debug("{}replacing {}", label, self.disp(path))
         path.parent.mkdir(parents=True, exist_ok=True)
         # Remember that this run is (re)writing the file. Only these get

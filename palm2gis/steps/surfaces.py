@@ -22,6 +22,9 @@ Elements with other zenith values (sloped roofs, downward-facing) are
 counted and reported but not converted.
 """
 
+import os
+from pathlib import Path
+
 import numpy as np
 from netCDF4 import Dataset
 
@@ -370,7 +373,9 @@ def _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs, zen, az, idx,
         write_with_aliases(frame, path, "OpenFileGDB", layer,
                            append=(n > 0), geometry_type="MultiPolygon Z",
                            layer_options={"CREATE_MULTIPATCH": "YES"})
-    info("[surfaces] wrote {} ({}): {} x {} records in {}", cfg.disp(path),
+    # *path* is the <name>.partial.gdb being built; name the real one.
+    shown = Path(str(path).replace(".partial.gdb", ".gdb"))
+    info("[surfaces] wrote {} ({}): {} x {} records in {}", cfg.disp(shown),
          layer, idx.size, len(its), sw)
 
 
@@ -486,6 +491,137 @@ def _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs, zen, az,
           cfg.disp(path), len(plan), len(its), fmap.name)
     info("[surfaces] wrote {}: {} x {} fields in {}", cfg.disp(path),
          idx.size, len(rows), sw)
+
+
+# A shapefile's .shp and .dbf each stop at 2 GB (32-bit offsets); ArcGIS
+# will not read past that. The rows layout repeats every face per record,
+# so it is checked after the first record, before the rest is written.
+_SHP_PART_MAX = 2 ** 31 - 1
+
+
+def _shp_projection(tmp, n_done, n_total):
+    """Projected (.shp, .dbf) sizes in bytes once all *n_total* feature
+    groups are written, from the sizes after *n_done*."""
+    out = []
+    for ext in (".shp", ".dbf"):
+        f = tmp.with_suffix(ext)
+        size = f.stat().st_size if f.exists() else 0
+        head = 100 if ext == ".shp" else 0
+        out.append(head + (size - head) * n_total / max(n_done, 1))
+    return out
+
+
+def _elements_multipatch_rows(cfg, grid, nc, its, times, xs, ys, zs, zen,
+                              az, idx, path):
+    """Elements as MultiPatch, one feature per element PER RECORD.
+
+    Fields: elem_id, orient, azimuth, z, z_agl, rec, then
+      time      text, 'YYYY-MM-DD hh:mm:ss' in UTC
+      time_num  number, YYYYMMDDhhmmss in UTC
+    - both formats ArcGIS Pro time-enables directly (Layer Properties ->
+    Time -> Time Field, with that format; time zone UTC). A shapefile has
+    no date-and-time field type (DBF dates carry no time of day), so the
+    time cannot be a real datetime. Then one field per variable, names
+    shortened to 10 characters (map in <name>_fields.csv). NoData -9999.
+
+    Written as <stem>.partial.shp and renamed when complete.
+    """
+    sw = stopwatch()
+    sf = cfg["surfaces"]
+    if idx.size == 0:
+        warning("[surfaces] no elements in bounds - {} skipped.",
+                cfg.disp(path))
+        return
+    plan = list(output_vars(sf, nc.variables))
+    fixed = ("elem_id", "orient", "azimuth", "z", "z_agl", "rec", "time",
+             "time_num")
+    codes = _short_codes([name for name, _v, _d in plan], _DBF_NAME_MAX)
+    for name in plan:                       # never shadow a fixed field
+        if codes[name[0]] in fixed:
+            codes[name[0]] = (codes[name[0]][:_DBF_NAME_MAX - 1] + "_")
+
+    quads = grid.reproj.geoms(
+        [_element_quad(xs[s], ys[s], zs[s], zen[s], az[s], grid)
+         for s in idx])
+    geoms = [MultiPolygon([q]) for q in quads]
+    i = np.clip(np.round((xs[idx] - grid.dx / 2.0) / grid.dx).astype(int)
+                - grid.nx0, 0, grid.zt.shape[1] - 1)
+    j = np.clip(np.round((ys[idx] - grid.dy / 2.0) / grid.dy).astype(int)
+                - grid.ny0, 0, grid.zt.shape[0] - 1)
+    base = {"elem_id": idx.astype("i4"),
+            "orient": [_orientation(zen[s], az[s]) for s in idx],
+            "azimuth": az[idx].astype("f4"),
+            "z": grid.abs_z(zs[idx]),
+            "z_agl": zs[idx] - grid.zt[j, i]}
+    dts = grid.times_to_datetime(times)     # naive UTC
+    if any(dts[it] is None for it in its):
+        warning("[surfaces] {}: some records carry no time - their time "
+                "is empty and time_num 0.", cfg.disp(path))
+
+    tmp = path.with_name(path.stem + ".partial.shp")
+    siblings = (".shp", ".shx", ".dbf", ".prj", ".cpg")
+
+    def _remove(stem_path):
+        for ext in siblings:
+            f = stem_path.with_suffix(ext)
+            if f.exists():
+                f.unlink()
+
+    _remove(tmp)
+    try:
+        for n, it in enumerate(its):
+            dt = dts[it]
+            rec = dict(base)
+            rec["rec"] = np.full(idx.size, int(it), dtype="i4")
+            rec["time"] = [dt.strftime("%Y-%m-%d %H:%M:%S")
+                           if dt else ""] * idx.size
+            rec["time_num"] = np.full(
+                idx.size, int(dt.strftime("%Y%m%d%H%M%S")) if dt else 0,
+                dtype="i8")
+            for name, var, derive in plan:
+                vals = np.ma.filled(nc.variables[var][it, :], np.nan)[idx]
+                vals = _derive_values(
+                    cfg, vals, zs[idx], derive, name=name,
+                    src_units=getattr(nc.variables[var], "units", None))
+                rec[codes[name]] = np.where(np.isfinite(vals), vals,
+                                            FILL).astype("f4")
+            frame = gpd.GeoDataFrame(rec, geometry=geoms,
+                                     crs=grid.reproj.crs)
+            if n == 0:
+                pyogrio.write_dataframe(frame, tmp, driver="ESRI Shapefile",
+                                        SHPT="MULTIPATCH", RESIZE="YES")
+                shp_b, dbf_b = _shp_projection(tmp, 1, len(its))
+                if max(shp_b, dbf_b) > _SHP_PART_MAX:
+                    raise RuntimeError(
+                        "[surfaces] {}: {} elements x {} records would make "
+                        "a .shp of {:.1f} GB and a .dbf of {:.1f} GB; a "
+                        "shapefile stops at 2 GB. Narrow region or time "
+                        "(time.every), or use layout: columns.".format(
+                            cfg.disp(path), idx.size, len(its),
+                            shp_b / 1e9, dbf_b / 1e9))
+            else:
+                pyogrio.write_dataframe(frame, tmp, driver="ESRI Shapefile",
+                                        append=True)
+    except BaseException:
+        _remove(tmp)
+        raise
+    _remove(path)
+    for ext in siblings:
+        f = tmp.with_suffix(ext)
+        if f.exists():
+            os.replace(f, path.with_suffix(ext))
+    if not path.with_suffix(".prj").exists():
+        warning("[surfaces] {} has no .prj - the CRS was not written.",
+                path.name)
+
+    fmap = path.with_name(path.stem + "_fields.csv")
+    with CsvOut(fmap, cfg["csv_format"]) as w:
+        w.row(["field", "variable", "time", "record"])
+        for name, _v, _d in plan:
+            w.row([codes[name], name, "field time (UTC)", "field rec"])
+    info("[surfaces] wrote {}: {} elements x {} records, time in the "
+         "fields time / time_num (UTC), in {}", cfg.disp(path), idx.size,
+         len(its), sw)
 
 
 def _elements_gpkg(cfg, grid, nc, its, times, xs, ys, zs, zen, az, sel,
@@ -652,7 +788,7 @@ def stage_surfaces(cfg, grid):
 
     with Dataset(cfg.resolve(sf["file_from"]), "r") as nc:
         its, times = select_times(cfg, nc, "surfaces", grid, cfg["surfaces"]["file_from"])
-        if do_mp:
+        if do_mp and sf.get("multipatch_layout") != "rows":
             _check_multipatch_fields(len(plan), len(its))
         xs, ys, zs, zen, az = _load_geometry(nc)
         sel = _bounds_mask(cfg, xs, ys)
@@ -678,7 +814,11 @@ def stage_surfaces(cfg, grid):
                 if wall_idx.size:
                     _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs,
                                    zen, az, wall_idx, tmp_gdb, "walls")
-        if do_mp:
+        if do_mp and sf.get("multipatch_layout") == "rows":
+            _elements_multipatch_rows(cfg, grid, nc, its, times, xs, ys,
+                                      zs, zen, az, np.where(sel)[0],
+                                      mp_path)
+        elif do_mp:
             _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs,
                                  zen, az, np.where(sel)[0], mp_path)
 

@@ -37,7 +37,8 @@ SCHEMA = {
     "surfaces": {"enabled": None, "variables": None,
                  "all_elements_gpkg": _OUT_FILE,
                  "all_elements_fgdb": _OUT_FILE,
-                 "all_elements_multipatch": _OUT_FILE},
+                 "all_elements_multipatch": {"file": None,
+                                             "layout": None}},
     "wind": {"enabled": None,
              "netcdf": {"file": None, "heights": None, "height_step": None,
                         "every_nth_column": None, "per_height": None},
@@ -226,6 +227,20 @@ def _file(block, name, where):
     if not f.lower().endswith(ext):
         raise LayoutError(f"{where}.file must end in {ext}, got {f!r}.")
     return f
+
+
+def _mp_layout(sf):
+    """surfaces.all_elements_multipatch.layout: columns (default) | rows."""
+    val = ((sf or {}).get("all_elements_multipatch") or {}).get("layout")
+    if val is None:
+        return "columns"
+    if val not in ("columns", "rows"):
+        raise LayoutError(
+            "surfaces.all_elements_multipatch.layout must be columns (one "
+            "feature per element, a field per record) or rows (one feature "
+            "per element per record, with a time field), got {!r}."
+            .format(val))
+    return val
 
 
 def _span(region, axis):
@@ -484,6 +499,7 @@ def translate(user):
             "fgdb_to": sf_files["all_elements_fgdb"],
             "write_multipatch": bool(sf_files["all_elements_multipatch"]),
             "multipatch_to": sf_files["all_elements_multipatch"],
+            "multipatch_layout": _mp_layout(sf),
         }
     else:
         out["surfaces"] = {"enabled": False}
