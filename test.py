@@ -1354,11 +1354,11 @@ def verify_multipatch_rows(tmp, out, pipeline_main):
           "({})".format(left), failures)
 
     # t_surface alone, columns layout: derived from theta_surface, one
-    # field per record named by its UTC time
+    # field per record, t_surf_<nnn>
     plan = S.output_vars({"variables": [], "derive_t_surface": True},
                          {"theta_surface"})
     check(plan == [("t_surface", "theta_surface", True)],
-          "mp time: t_surface alone is derived from theta_surface ({})"
+          "mp t_surface alone: t_surface alone is derived from theta_surface ({})"
           .format(plan), failures)
     cfg_t = tmp / "config_mp_time.yaml"
     cfg_t.write_text(
@@ -1370,10 +1370,10 @@ def verify_multipatch_rows(tmp, out, pipeline_main):
     shp_t = tmp / "out_mp_time" / "test_surfaces.shp"
     if rc == 0 and shp_t.exists():
         tc = pyogrio.read_dataframe(shp_t)
-        want_f = ["t0715_0800", "t0715_0810", "t0715_0820"]
+        want_f = ["t_surf_000", "t_surf_001", "t_surf_002"]
         vf = [c for c in tc.columns if c not in
               ("geometry", "elem_id", "orient", "azimuth", "z", "z_agl")]
-        check(vf == want_f, "mp time: fields named by UTC time ({})"
+        check(vf == want_f, "mp t_surface alone: only t_surface, one field per record ({})"
               .format(vf), failures)
         ok = len(tc) == n_el
         for n, f in enumerate(want_f):
@@ -1381,18 +1381,11 @@ def verify_multipatch_rows(tmp, out, pipeline_main):
                 r = rows[rows["time"] == want_t[n]].sort_values("elem_id")
                 ok &= _np.allclose(r["t_surface"].to_numpy(),
                                    tc.sort_values("elem_id")[f].to_numpy())
-        check(ok, "mp time: one feature per element, values match the "
+        check(ok, "mp t_surface alone: one feature per element, values match the "
               "rows layout", failures)
     else:
-        check(False, "mp time: t_surface alone writes the MultiPatch",
+        check(False, "mp t_surface alone: t_surface alone writes the MultiPatch",
               failures)
-    import datetime as _dt
-    _a = _dt.datetime(2023, 8, 23, 22, 0, tzinfo=_dt.timezone.utc)
-    check(S._time_field_names([None], [0]) is None
-          and S._time_field_names([_a, _a + _dt.timedelta(seconds=30)],
-                                  [0, 1]) is None,
-          "mp time: no time, or names not unique -> <code>_<nnn> names",
-          failures)
 
     # the layout setting in the new config layout
     from palm2gis.layout import LayoutError, _mp_layout

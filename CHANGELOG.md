@@ -2,20 +2,14 @@
 
 ## 0.43.0
 
-**MultiPatch fields named by time; `t_surface` on its own** *(new
-behaviour)*
+**`t_surface` on its own** *(new behaviour)*
 
 - `surfaces.variables: [t_surface]` alone now works on any surface
   file: PALM's own `t_surf` if the file has it, otherwise derived from
   `theta_surface`, which is read but not written. Up to 0.42 `t_surface`
-  listed alone was only ever copied from the file.
-- The MultiPatch shapefile in the default `columns` layout with **one
-  variable** names its fields by the record's time, `t<MMDD>_<hhmm>` in
-  UTC: `t0823_2200`, `t0823_2300`, `t0824_0000` instead of
-  `t_surf_000` … `t_surf_002`. The log lists them, and
-  `<name>_fields.csv` still maps every field to its full time. With
-  several variables, or times the names cannot tell apart (records
-  under a minute or over a year apart), the fields stay `<code>_<nnn>`.
+  listed alone was only ever copied from the file. The MultiPatch then
+  holds just `t_surf_000`, `t_surf_001`, ... (times in
+  `<name>_fields.csv`).
 
 ## 0.42.2
 

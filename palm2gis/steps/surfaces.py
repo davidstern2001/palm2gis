@@ -412,17 +412,6 @@ def _short_codes(names, width):
 _MP_FIXED_FIELDS = 5      # elem_id, orient, azimuth, z, z_agl
 
 
-def _time_field_names(dts, its):
-    """Field names t<MMDD>_<hhmm> (UTC) for the selected records, or None
-    when a record has no time, or the names would not be unique (records
-    closer than a minute, or more than a year apart). 10 characters: a
-    DBF field name, starting with a letter as ArcGIS wants."""
-    if any(dts[it] is None for it in its):
-        return None
-    names = ["t" + dts[it].strftime("%m%d_%H%M") for it in its]
-    return names if len(set(names)) == len(names) else None
-
-
 def _check_multipatch_fields(n_vars, n_records):
     """Raise before anything is written when the MultiPatch would need
     more fields than a shapefile holds. Checked at the start of the
@@ -439,12 +428,10 @@ def _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs, zen, az,
                          idx, path):
     """Elements as MultiPatch, one feature each, one field per record.
 
-    Fields: elem_id, orient, azimuth, z, z_agl, then one value field per
-    selected record. With ONE variable the field is named after its time
-    (UTC): t<MMDD>_<hhmm>, e.g. t0823_2200; with several, or when those
-    names would not be unique, <code>_<nnn> (nnn counts the selected
-    records from 000). The field -> variable / time map is written
-    beside the shapefile as <name>_fields.csv. NoData is -9999: DBF has
+    Fields: elem_id, orient, azimuth, z, z_agl, then <code>_<nnn> for
+    every variable and selected record (nnn counts the selected records
+    from 000). The field -> variable / time map is written beside the
+    shapefile as <name>_fields.csv and logged. NoData is -9999: DBF has
     no NULL (azimuth is -9999 on horizontal faces too).
     """
     sw = stopwatch()
@@ -472,7 +459,6 @@ def _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs, zen, az,
            "z": grid.abs_z(zs[idx]),
            "z_agl": zs[idx] - grid.zt[j, i]}
     dts = grid.times_to_datetime(times, tz_aware=True)
-    time_names = _time_field_names(dts, its) if len(plan) == 1 else None
     rows = []
     for n, it in enumerate(its):
         stamp = dts[it]
@@ -482,8 +468,7 @@ def _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs, zen, az,
             vals = _derive_values(
                 cfg, vals, zs[idx], derive, name=name,
                 src_units=getattr(nc.variables[var], "units", None))
-            field = (time_names[n] if time_names else
-                     "{}_{:0{}d}".format(codes[name], n, digits))
+            field = "{}_{:0{}d}".format(codes[name], n, digits)
             rec[field] = np.where(np.isfinite(vals), vals,
                                   FILL).astype("f4")
             rows.append((field, name, stamp, int(it)))
@@ -508,11 +493,6 @@ def _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs, zen, az,
         debug("[surfaces] {}: {} at {}", field, name, stamp)
     debug("[surfaces] {}: {} variables x {} records as fields, map in {}",
           cfg.disp(path), len(plan), len(its), fmap.name)
-    if time_names:
-        info("[surfaces] {}: {} field per record, named by its time "
-             "(UTC, tMMDD_hhmm): {}", cfg.disp(path), plan[0][0],
-             ", ".join(time_names) if len(time_names) <= 6 else
-             "{} .. {}".format(time_names[0], time_names[-1]))
     info("[surfaces] wrote {}: {} x {} fields in {}", cfg.disp(path),
          idx.size, len(rows), sw)
 

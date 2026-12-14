@@ -157,9 +157,7 @@ surfaces:
     #                             published as a 3D object scene layer:
     #                             one feature per element, one field per
     #                             variable and record (<var>_<nnn>, map
-    #                             in <name>_fields.csv), NoData -9999;
-    #                             with ONE variable the fields are named
-    #                             by their UTC time, e.g. t0823_2200
+    #                             in <name>_fields.csv), NoData -9999
     all_elements_gpkg:           # GeoPackage - mainly QGIS
         file: '{name}_surfaces.gpkg'
     all_elements_fgdb:           # File Geodatabase - local ArcGIS Pro
