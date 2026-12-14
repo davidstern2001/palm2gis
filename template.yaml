@@ -95,6 +95,9 @@ region:
 #   '13:00'              clock time, first occurrence after origin_time
 #   '6h' / '90min'       offset from origin_time
 #   3600                 seconds since origin_time
+# Times are UTC (as PALM's origin_time) unless they name a zone:
+#   '2023-08-24 15:00 Europe/Prague'   Prague time, summer and winter
+#   '15:00 +02'                        a fixed UTC offset
 # Always QUOTE clock times: unquoted, YAML reads 13:00 as a number.
 # every: keep only every n minutes inside the window, always WITH a
 # unit: 30min, 1h, 600s. Counted from `from` (or origin_time); null =
@@ -238,7 +241,8 @@ canopy:
         #origin_z: null          # domain base [m a.s.l.]; overrides the
                                  # static driver
         #origin_time: null       # overrides the static driver,
-                                 # 'YYYY-MM-DD HH:MM:SS'
+                                 # 'YYYY-MM-DD HH:MM:SS', UTC unless
+                                 # zoned: '... +02', '... Europe/Prague'
 
     # --- 9c. Basic state ----------------------------------------------
     # Used to derive ta, t_surface and ah. The default is what PALM

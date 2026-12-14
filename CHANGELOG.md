@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.41.0
+
+**Time zones: UTC, said and selectable** *(new setting; fix that changes
+output times when origin_time has a non-zero offset)*
+
+- `time.from` / `time.to` are UTC, the clock PALM's `origin_time` is kept
+  in. That was always so but stated nowhere; the template and README now
+  say it, and the selection line in the log ends each time with `UTC`.
+- They may name a zone, converted to UTC:
+  `'2023-08-24 07:00 Europe/Prague'` (CEST in summer, CET in winter),
+  `'07:00 +02'`, `'2023-08-24T07:00:00+02:00'`, `'05:00 UTC'` or `Z`.
+  An unknown zone or an offset beyond 14 h stops at load with a message.
+  On Windows, zone names need `tzdata` (now in `requirements.txt`).
+- The UTC offset of `origin_time` is **honoured**: a static driver with
+  `origin_time = "2023-08-23 21:00:00 +02"` now starts at 19:00 UTC.
+  Up to 0.40.0 the offset was dropped, so such a run was read as 21:00
+  UTC and every output time - netCDF axes, GeoPackage and Geodatabase
+  times, the `time.from`/`to` window - was two hours late. Drivers stamped
+  `+00` are unchanged.
+  `advanced.grid.origin_time` accepts the same zones.
+- A YAML-parsed timestamp with an offset (unquoted
+  `2023-08-24 07:00:00+02:00`) was likewise read as 07:00 UTC; it is now
+  converted.
+
 ## 0.40.0
 
 **Every n minutes: `time.every`** *(new setting)*

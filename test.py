@@ -1179,6 +1179,68 @@ def _verify_missing_zu_axis(tmp):
     return failures
 
 
+def verify_time_zones(tmp, out, pipeline_main):
+    """time.from / time.to are UTC unless they name a zone, and the
+    origin_time offset is honoured rather than dropped."""
+    import datetime as _dt
+    from netCDF4 import Dataset
+    from palm2gis.steps.georef import _parse_origin_time, parse_time_bound
+
+    failures = []
+    o = _parse_origin_time(None, "2023-08-23 21:00:00 +02")
+    check(o == _dt.datetime(2023, 8, 23, 19, 0),
+          "zones: origin_time +02 is converted to UTC ({})".format(o),
+          failures)
+    check(_parse_origin_time(None, "2023-08-23 19:00:00 +00") == o
+          and _parse_origin_time(None, "2023-08-23 19:00:00") == o,
+          "zones: origin_time +00 and no zone are UTC", failures)
+
+    # 05:00 UTC on 24 Aug 2023 = 07:00 Prague (CEST), 36000 s after origin.
+    same = ("2023-08-24 05:00:00", "2023-08-24 05:00 UTC",
+            "2023-08-24 05:00Z", "2023-08-24 07:00 +02",
+            "2023-08-24T07:00:00+02:00", "2023-08-24 07:00 Europe/Prague",
+            "07:00 Europe/Prague", "05:00",
+            _dt.datetime(2023, 8, 24, 7, 0, tzinfo=_dt.timezone(
+                _dt.timedelta(hours=2))))
+    got = {str(v): parse_time_bound(v, o, "time.from")[0] for v in same}
+    check(set(got.values()) == {36000.0},
+          "zones: UTC, offsets and Europe/Prague agree ({})".format(got),
+          failures)
+    w = parse_time_bound("2024-01-15 07:00 Europe/Prague", o, "time.from")[1]
+    check(w == _dt.datetime(2024, 1, 15, 6, 0),
+          "zones: Europe/Prague follows winter time (CET, +01)", failures)
+    for bad in ("07:00 Mars/Olympus", "07:00 +15", "6h +02"):
+        try:
+            parse_time_bound(bad, o, "time.from")
+            ok = False
+        except RuntimeError:
+            ok = True
+        check(ok, "zones: {!r} is refused".format(bad), failures)
+
+    # End to end: the fixture origin is 10:00 +02 = 08:00 UTC, records at
+    # 0, 600, 1200 s. 10:10 Prague = 08:10 UTC = 600 s, the second record.
+    cfg = tmp / "config_zone.yaml"
+    cfg.write_text(
+        (tmp / "config.yaml").read_text()
+        .replace("bounds:\n  zmax: 10", "bounds:\n  zmax: 10\n"
+                 "  time_from: '2026-07-15 10:10 Europe/Prague'\n"
+                 "  time_to: '08:20 UTC'")
+        .replace("file_to: test_voxel.nc", "file_to: test_voxel_zone.nc"))
+    rc = pipeline_main(["-c", str(cfg), "--stages", "voxel", "--overwrite"])
+    t, units = [], ""
+    if rc == 0:
+        with Dataset(out / "test_voxel_zone.nc") as nc:
+            t = [float(v) for v in nc["time"][:]]
+            units = nc["time"].units
+    check(t == [600.0, 1200.0],
+          "zones: a Prague/UTC window selects the right records ({})"
+          .format(t), failures)
+    check(units == "seconds since 2026-07-15 08:00:00",
+          "zones: the voxel time axis counts from origin_time in UTC "
+          "({!r})".format(units), failures)
+    return failures
+
+
 def verify_time_every(tmp, out, pipeline_main):
     """time.every keeps only the records n minutes apart, counted from
     time.from (or origin_time), in every stage."""
@@ -1273,8 +1335,10 @@ def verify_fill_times(tmp, pipeline_main):
     base = cfgp0.read_text()
     cfgp0.write_text(base.replace("  nz: 12\n  dz: 2.0", "  p3d: p3d_probe"))
     pipeline_main(["-c", str(cfgp0), "--stages", "surfaces", "--overwrite"])
-    check(second_time() == "2026-07-15 10:20:00",
-          "fill times: interval read from the p3d automatically", failures)
+    # ORIGIN_TIME is 10:00 +02, i.e. 08:00 UTC; the layers hold UTC.
+    check(second_time() == "2026-07-15 08:20:00",
+          "fill times: interval read from the p3d automatically ({})"
+          .format(second_time()), failures)
     cfgp0.write_text(base)
 
     # (c) bounds.time_step given: real timestamps reconstructed
@@ -1284,9 +1348,9 @@ def verify_fill_times(tmp, pipeline_main):
                                      "bounds:\n  zmax: 10\n"
                                      "  time_step: 600\n  time_start: 0.0"))
     pipeline_main(["-c", str(cfgp), "--stages", "surfaces", "--overwrite"])
-    check(second_time() == "2026-07-15 10:10:00",
-          "fill times: bounds.time_step reconstructs real timestamps",
-          failures)
+    check(second_time() == "2026-07-15 08:10:00",
+          "fill times: bounds.time_step reconstructs real timestamps ({})"
+          .format(second_time()), failures)
     cfgp.write_text(original)
     return failures
 
@@ -2350,6 +2414,7 @@ def main():
         failures += verify_t_surface_rename(tmp)
         failures += verify_fill_times(tmp, pipeline_main)
         failures += verify_time_every(tmp, tmp / "out", pipeline_main)
+        failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()

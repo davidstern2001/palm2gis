@@ -536,20 +536,95 @@ def process_static_driver(cfg):
     return g
 
 
+# ------------------------------
+# 3b. TIME ZONES
+# ------------------------------
+# Everything inside palm2gis runs on UTC: origin_time is converted to UTC
+# when it is read, and so is every time the user writes with a zone. A
+# time written WITHOUT a zone is UTC.
+_ZONE_RE = re.compile(
+    r"^(?P<rest>.*?\d)\s*(?P<zone>Z|UTC|GMT|[+-]\d{1,2}(?::?\d{2})?"
+    r"|[A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+/-]+)$")
+
+
+def parse_zone(text, key=""):
+    """A tzinfo for "Z", "UTC", "+02", "+02:00", "-0530" or an IANA name
+    such as "Europe/Prague". RuntimeError if it is none of these."""
+    z = text.strip()
+    if z.upper() in ("Z", "UTC", "GMT"):
+        return datetime.timezone.utc
+    m = re.match(r"^([+-])(\d{1,2})(?::?(\d{2}))?$", z)
+    if m:
+        sign, hh, mm = m.groups()
+        delta = datetime.timedelta(hours=int(hh), minutes=int(mm or 0))
+        if delta > datetime.timedelta(hours=14):
+            raise RuntimeError("{}: UTC offset {!r} is out of range."
+                               .format(key or "time", z))
+        return datetime.timezone(-delta if sign == "-" else delta)
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    except ImportError:                          # Python < 3.9
+        raise RuntimeError("{}: time zone names need Python 3.9 or newer; "
+                           "give a UTC offset such as +02 instead."
+                           .format(key or "time"))
+    try:
+        return ZoneInfo(z)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise RuntimeError(
+            "{}: unknown time zone {!r}. Use an IANA name such as "
+            "Europe/Prague, a UTC offset such as +02, or UTC. (On Windows "
+            "the zone names need the tzdata package: pip install tzdata.)"
+            .format(key or "time", z))
+
+
+def split_zone(text, key=""):
+    """("2023-08-24 07:00", tzinfo) from "2023-08-24 07:00 Europe/Prague";
+    (text, None) when *text* names no zone."""
+    m = _ZONE_RE.match(text.strip())
+    if not m or ":" not in m.group("rest"):
+        return text.strip(), None
+    return m.group("rest").strip(), parse_zone(m.group("zone"), key)
+
+
+def to_utc(dt, tz=None):
+    """Naive UTC datetime from *dt*: aware, or naive in zone *tz* (naive
+    with no *tz* is already UTC)."""
+    if dt.tzinfo is None and tz is not None:
+        dt = dt.replace(tzinfo=tz)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def _parse_origin_time(override, nc_attr):
-    """origin_time from the config override or the static driver attribute.
-    PALM-style '2023-08-23 17:00:00 +02' is accepted; the UTC-offset suffix
-    is dropped."""
+    """origin_time from the config override or the static driver attribute,
+    as a naive UTC datetime.
+
+    PALM writes it with a UTC offset ('2023-08-23 19:00:00 +00'). The
+    offset is HONOURED: '2023-08-23 21:00:00 +02' is 19:00 UTC. Up to
+    0.40.0 it was dropped, which shifted every time by the offset. With no
+    zone at all the time is taken as UTC, as PALM documents it.
+    """
     s = override or nc_attr
     if not s:
         warning("[static] origin_time not found - using "
-                "2000-01-01 00:00:00 (set domain.origin_time).")
+                "2000-01-01 00:00:00 UTC (set domain.origin_time).")
         return datetime.datetime(2000, 1, 1)
-    m = re.match(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})", str(s).strip())
+    if isinstance(s, datetime.datetime):        # YAML parsed the override
+        return to_utc(s)
+    rest, tz = split_zone(str(s), "origin_time")
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$",
+                 rest.strip())
     if not m:
         raise RuntimeError(f"Cannot parse origin_time: {s}")
-    return datetime.datetime.strptime(m.group(1).replace("T", " "),
-                                      "%Y-%m-%d %H:%M:%S")
+    hms = m.group(2) if m.group(2).count(":") == 2 else m.group(2) + ":00"
+    dt = datetime.datetime.strptime(m.group(1) + " " + hms,
+                                    "%Y-%m-%d %H:%M:%S")
+    utc = to_utc(dt, tz)
+    if utc != dt:
+        info("[static] origin_time {} = {} UTC.", str(s).strip(),
+             utc.strftime("%Y-%m-%d %H:%M:%S"))
+    return utc
 
 
 # ------------------------------
@@ -623,6 +698,10 @@ def parse_time_bound(value, origin_time, key, after=None):
                         origin_time (or after `after`, so a window like
                         "22:00" -> "02:00" crosses midnight correctly)
 
+    Timestamps and clock times are UTC unless they name a zone:
+    "2023-08-24 15:00 Europe/Prague", "15:00 +02", "13:00 UTC". Every
+    result is UTC.
+
     YAML quirks worth knowing: an unquoted `2023-08-24 13:00:00` is parsed
     by YAML itself into a datetime (handled here), while an unquoted
     `13:00:00` becomes the sexagesimal integer 46800 - which would be read
@@ -633,9 +712,11 @@ def parse_time_bound(value, origin_time, key, after=None):
 
     origin = getattr(origin_time, "year", None) and origin_time or None
 
-    def _to_pair(dt):
-        if dt.tzinfo is not None:                # compare like with like
-            dt = dt.replace(tzinfo=None)
+    def _to_pair(dt, tz=None):
+        # Aware (YAML parsed an offset) or zoned by the user: to UTC, the
+        # clock origin_time is held in. Dropping the zone instead - as up
+        # to 0.40.0 - read 07:00+02:00 as 07:00 UTC.
+        dt = to_utc(dt, tz)
         if origin is None:
             raise RuntimeError(
                 "{} is a timestamp, but the domain origin_time is unknown - "
@@ -652,13 +733,13 @@ def parse_time_bound(value, origin_time, key, after=None):
     if isinstance(value, (int, float)):
         return float(value), None
 
-    s = str(value).strip()
+    s, tz = split_zone(str(value), key)
 
     m = _STAMP_RE.match(s)
     if m:
         y, mo, d, hh, mm, ss = m.groups()
         return _to_pair(datetime.datetime(int(y), int(mo), int(d), int(hh),
-                                          int(mm), int(ss or 0)))
+                                          int(mm), int(ss or 0)), tz)
 
     m = _CLOCK_RE.match(s)
     if m:
@@ -667,12 +748,22 @@ def parse_time_bound(value, origin_time, key, after=None):
             raise RuntimeError(
                 "{}: a clock time needs the domain origin_time to be "
                 "resolved.".format(key))
+        # The first occurrence at or after the reference, both read on the
+        # clock of the zone given (UTC when none): '07:00 Europe/Prague'
+        # is 07:00 Prague time, whatever UTC date that falls on.
         ref = after if after is not None else origin
+        zone = tz or datetime.timezone.utc
+        ref_local = ref.replace(tzinfo=datetime.timezone.utc) \
+            .astimezone(zone)
         cand = datetime.datetime.combine(
-            ref.date(), datetime.time(int(hh), int(mm), int(ss or 0)))
-        while cand < ref:                        # roll into the next day(s)
+            ref_local.date(), datetime.time(int(hh), int(mm), int(ss or 0)))
+        while to_utc(cand, zone) < ref:          # roll into the next day(s)
             cand += datetime.timedelta(days=1)
-        return _to_pair(cand)
+        return _to_pair(cand, zone)
+    if tz is not None:
+        raise RuntimeError(
+            "{}: a time zone goes with a timestamp or a clock time, not "
+            "with {!r}.".format(key, s))
 
     m = _OFFSET_RE.match(s)
     if m:
@@ -793,7 +884,7 @@ def _fmt_stamp(grid, seconds):
             and np.isfinite(seconds):
         dt = grid.times_to_datetime([seconds])[0]
         if dt is not None:
-            return dt.strftime("%Y-%m-%d %H:%M:%S")
+            return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
     return "{:g} s".format(seconds)
 
 
