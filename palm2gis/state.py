@@ -1,23 +1,22 @@
 """
 palm2gis.state
 --------------
-Remembers WHICH CONFIG produced each output file.
+Remembers WHICH SETTINGS produced each output file, so a rerun can say
+when an existing output was made with different ones.
 
-Without this, the skip in `Config.prepare_output` is by file existence
-alone: change `bounds`, `celsius`, `heights` or a variable list, rerun, and
-every existing output is kept because the filename did not change. The
-README used to have to warn about it and tell you to pass `--overwrite`
-after editing bounds - a documented footgun that this removes.
+It never decides for you. An existing output is KEPT unless you ask for
+it to be replaced (--overwrite / project.overwrite: true, or delete the
+file); when the settings that produced it differ from the current ones,
+the run warns and names which part of the config changed. Up to 0.42.0 such
+a file was rewritten automatically, which threw away outputs (an hour of
+voxel work) on a change the user did not mean to apply to them.
 
 The state is a small JSON sidecar in the output directory mapping each
-output path to the hash of the settings that produced it. A file whose
-recorded hash differs from the current one is treated as stale and
-rewritten; a file with no record is left alone, so an existing output
-directory from an older version is not invalidated wholesale on the first
-run.
-
-Only the settings a stage actually reads go into its hash, so editing the
-wind heights does not invalidate the surface rasters.
+output path to a hash per config section the stage reads. Only settings
+that differ from the DEFAULTS are hashed, so a new version adding a
+setting (with its default) does not make every output look changed. A
+file with no record, or one recorded by an older version, is simply
+kept, with no warning.
 """
 
 from __future__ import annotations
@@ -59,17 +58,59 @@ def _stable(obj):
     return obj
 
 
-def stage_hash(cfg, stage: str) -> str:
-    """Hash of the config settings that stage's outputs depend on."""
-    keys = _STAGE_KEYS.get(stage, (stage,))
-    payload = {}
-    for k in keys:
-        try:
-            payload[k] = _stable(cfg[k])
-        except Exception:
-            payload[k] = None
-    blob = json.dumps(payload, sort_keys=True, default=str)
+_SAME = object()
+
+
+def _non_default(val, default):
+    """The part of *val* that differs from *default*, or _SAME."""
+    if isinstance(val, dict) and isinstance(default, dict):
+        out = {}
+        for k in val:
+            if k in default:
+                d = _non_default(val[k], default[k])
+                if d is not _SAME:
+                    out[k] = d
+            elif val[k] is not None:
+                out[k] = _stable(val[k])
+        return out if out else _SAME
+    return _SAME if _stable(val) == _stable(default) else _stable(val)
+
+
+def _digest(obj) -> str:
+    blob = json.dumps(obj, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def stage_parts(cfg, stage: str) -> dict:
+    """{config section: hash} for the sections *stage* reads, over the
+    settings that differ from the defaults."""
+    from .config import DEFAULTS
+    parts = {}
+    for k in _STAGE_KEYS.get(stage, (stage,)):
+        try:
+            val = cfg[k]
+        except Exception:
+            val = None
+        d = _non_default(val, DEFAULTS.get(k))
+        parts[k] = _digest(None if d is _SAME else d)
+    return parts
+
+
+def stage_hash(cfg, stage: str) -> str:
+    """One hash over stage_parts (kept for callers that want a single
+    value)."""
+    return _digest(stage_parts(cfg, stage))
+
+
+# Internal section -> what the user's config calls it, for the warning.
+SECTION_NAMES = {
+    "domain": "input / advanced.grid", "bounds": "region / time",
+    "crs": "input.crs / project.output_crs", "celsius": "advanced.units",
+    "surface_pressure": "basic state (surface_pressure)",
+    "pt_surface": "basic state (pt_surface)",
+    "qgis_styles": "advanced QGIS styles",
+    "qgis_styles_3d": "advanced QGIS styles",
+}
 
 
 class State:
@@ -94,23 +135,22 @@ class State:
         except ValueError:
             return str(Path(path).resolve())
 
-    def is_stale(self, path, want_hash: str) -> bool:
-        """True when *path* was produced by a DIFFERENT config.
-
-        An unrecorded file is not stale: an output directory written before
-        the state file existed should not be wiped on the first run.
-        """
+    def changed(self, path, parts: dict) -> list:
+        """Config sections whose settings differ from those that produced
+        *path*; [] when they match or when there is no usable record (no
+        record, or one from before 0.42.1)."""
         if not self.enabled:
-            return False
+            return []
         rec = self._data.get(self._key(path))
-        if rec is None:
-            return False
-        return rec.get("hash") != want_hash
+        if not rec or rec.get("scheme") != 2:
+            return []
+        old = rec.get("parts") or {}
+        return sorted(k for k in parts if old.get(k) != parts[k])
 
-    def record(self, path, want_hash: str) -> None:
+    def record(self, path, parts: dict) -> None:
         if not self.enabled:
             return
-        self._data[self._key(path)] = {"hash": want_hash}
+        self._data[self._key(path)] = {"scheme": 2, "parts": dict(parts)}
 
     def forget(self, path) -> None:
         self._data.pop(self._key(path), None)

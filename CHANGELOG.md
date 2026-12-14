@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.42.1
+
+**A changed config never rewrites an output by itself** *(changes the
+rerun behaviour)*
+
+- Up to 0.42.0 an existing output whose settings had changed was
+  rewritten automatically (`config changed since it was written -
+  rewriting ...`), throwing away e.g. a finished voxel file. Now it is
+  **kept**, and the run warns with what changed:
+  `[voxel] kept: <name>_voxel.nc - it was written with different settings
+  (changed: region / time). Rerun with --overwrite to rewrite it, or
+  delete it.` Rewriting is yours to decide: `--overwrite`,
+  `project.overwrite: true`, or delete the file.
+- `--dry-run` marks such files: `keep (exists; written with different
+  settings: wind - --overwrite to rewrite)`.
+- Only settings that differ from the defaults are compared, per config
+  section. A new palm2gis version adding a setting (as 0.40.0 did with
+  `time.every`) made every output look changed; it no longer does.
+- State records from older versions are kept without a warning; the
+  comparison starts with the next file written.
+- `--ignore-state` now means "do not compare"; it no longer changes
+  what is written.
+
 ## 0.42.0
 
 **MultiPatch shapefile with the time in it** *(new setting)*

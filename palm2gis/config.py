@@ -536,25 +536,28 @@ class Config:
         first: GDAL appends to an existing GeoPackage layer instead of
         replacing it, which would silently duplicate every feature.
 
-        An existing file whose recorded config hash differs from the
-        current one is rewritten even without --overwrite. Skipping on
-        filename alone meant that editing bounds, celsius or a variable
-        list and rerunning silently kept the old outputs.
+        An existing file is never replaced unless overwrite is on. When
+        the settings that produced it differ from the current ones (see
+        palm2gis.state), the run keeps it and WARNS, naming the part of the
+        config that changed; deciding to rewrite is the user's. Up to
+        0.42.0 such a file was rewritten automatically.
         """
         path = Path(path)
         label = "[{}] ".format(tag) if tag else ""
-        stale = False
         if path.exists():
-            state = getattr(self, "_state", None)
-            if state is not None and tag:
-                from .state import stage_hash
-                stale = state.is_stale(path, stage_hash(self, tag))
-            if not self.overwrite and not stale:
-                info("{}kept (exists): {}", label, self.disp(path))
+            if not self.overwrite:
+                changed = self.changed_settings(path, tag)
+                if changed:
+                    from .state import SECTION_NAMES
+                    warning("{}kept: {} - it was written with different "
+                            "settings (changed: {}). Rerun with --overwrite "
+                            "to rewrite it, or delete it.", label,
+                            self.disp(path),
+                            ", ".join(dict.fromkeys(
+                                SECTION_NAMES.get(k, k) for k in changed)))
+                else:
+                    info("{}kept (exists): {}", label, self.disp(path))
                 return False
-            if stale and not self.overwrite:
-                info("{}config changed since it was written - rewriting {}",
-                     label, self.disp(path))
             # A File Geodatabase is a DIRECTORY, not a file, so unlink
             # raises on it. Everything else here is a plain file.
             if path.is_dir():
@@ -623,12 +626,21 @@ class Config:
             _remove(path)               # os.replace cannot overwrite a dir
         os.replace(tmp, path)
 
+    def changed_settings(self, path, tag=""):
+        """Config sections that differ from those *path* was written with
+        ([] if the same, unknown, or state tracking is off)."""
+        state = getattr(self, "_state", None)
+        if state is None or not tag:
+            return []
+        from .state import stage_parts
+        return state.changed(path, stage_parts(self, tag))
+
     def note_written(self, path, tag=""):
         """Record which config produced `path` (see palm2gis.state)."""
         state = getattr(self, "_state", None)
         if state is not None and tag:
-            from .state import stage_hash
-            state.record(path, stage_hash(self, tag))
+            from .state import stage_parts
+            state.record(path, stage_parts(self, tag))
 
     # -- validation --------------------------------------------------------
     def _validate(self):

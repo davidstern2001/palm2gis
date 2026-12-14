@@ -305,8 +305,8 @@ python run_palm2gis.py -c CONFIG [options]
   --log-file PATH   also write this run's log to a file, replacing the
                     previous run's (uncoloured, dated);
                     defaults to <output_dir>/palm2gis.log
-  --ignore-state    skip on file existence alone, ignoring the recorded
-                    config hash (pre-0.10.0 behaviour)
+  --ignore-state    do not compare existing outputs with the settings
+                    that produced them (no "different settings" warning)
   --version         print the version and exit
 ```
 
@@ -324,7 +324,7 @@ python run_palm2gis.py -c CONFIG [options]
 
 **Reruns are cheap, and config changes are noticed.** Existing outputs are kept, so a rerun after adding a wind height or a surface variable only writes the new products. `--stages` narrows it further, and `--overwrite` forces a full regeneration.
 
-Since 0.10.0 the skip is no longer by file existence alone. A `.palm2gis_state.json` sidecar in the output directory records which config produced each file, and any file whose settings have changed is rewritten automatically — so editing `region`, `advanced.units`, `wind.netcdf.heights` or a variable list and rerunning no longer silently keeps stale outputs. The hash is per stage and covers only the sections that stage reads, so changing the wind heights does not invalidate the surface layers. A file with no recorded hash is left alone, which means an output directory written by an older version is not wiped on the first run after upgrading. `--ignore-state` restores the old existence-only behaviour.
+**An existing output is never replaced unless you ask** (`--overwrite`, `project.overwrite: true`, or delete the file). A `.palm2gis_state.json` sidecar in the output directory records which settings produced each file, so when you rerun with a changed config the run keeps the file and **warns**, naming what changed: `[voxel] kept: <name>_voxel.nc - it was written with different settings (changed: region / time). Rerun with --overwrite to rewrite it, or delete it.` `--dry-run` shows the same per file. The comparison is per stage over the sections that stage reads, so a wind edit says nothing about the voxel, and only settings that differ from the defaults count, so a new palm2gis version adding a setting does not flag every output. Up to 0.42.0 such files were rewritten automatically. `--ignore-state` turns the comparison off.
 
 **Every output says where it came from.** Each file gets a `<name>.palm2gis.json` sidecar with the version, config path and hash, stage, source file, bounds and command line. NetCDF outputs get global attributes plus a CF `history` line.
 

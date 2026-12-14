@@ -650,10 +650,13 @@ def verify_outputs(out):
 # 4b. CONFIG-CHANGE DETECTION
 # ------------------------------
 def verify_state(tmp, pipeline_main):
-    """Editing a setting must invalidate the outputs it affects, and only
-    those. Skipping on filename alone used to keep stale files silently."""
+    """A changed config never rewrites an existing output by itself: the
+    file is kept and the run warns, naming what changed. Only --overwrite
+    replaces it. New default settings must not count as a change."""
+    import json
     import time as _time
     from netCDF4 import Dataset
+    from palm2gis import config as C
     out = tmp / "out"
     cfgfile = tmp / "config.yaml"
     failures = []
@@ -661,50 +664,83 @@ def verify_state(tmp, pipeline_main):
     wind = out / "test_wind" / "test_wind_z180m.nc"
     voxel = out / "test_voxel.nc"
 
+    logf = tmp / "state_run.log"
+
+    def run(*extra):
+        # The run's own log: pipeline_main resets the logger's handlers.
+        pipeline_main(["-c", str(cfgfile), "--log-file", str(logf)]
+                      + list(extra))
+        return [m for m in logf.read_text().splitlines()
+                if "different settings" in m]
+
     def nx(path):
         with Dataset(path) as nc:
             return nc.dimensions["x"].size
 
-    # settle, so mtime comparisons are meaningful
-    pipeline_main(["-c", str(cfgfile)])
+    run()                                           # settle
     _time.sleep(0.01)
     s_wind = wind.stat().st_mtime_ns
     s_voxel = voxel.stat().st_mtime_ns
     nx_full = nx(wind)
-
     check((out / ".palm2gis_state.json").is_file(),
           "state: sidecar written to the output directory", failures)
 
-    # a rerun with an UNCHANGED config still keeps everything
-    pipeline_main(["-c", str(cfgfile)])
-    check(wind.stat().st_mtime_ns == s_wind,
-          "state: unchanged config still keeps existing outputs", failures)
+    warns = run()
+    check(wind.stat().st_mtime_ns == s_wind and not warns,
+          "state: an unchanged config keeps outputs, no warning", failures)
 
-    # change ONLY a wind setting
+    # change ONLY a wind setting: kept, with a warning naming wind
     text = cfgfile.read_text()
     assert "grid_heights: [180.0, 183.0]\n" in text, "test fixture changed"
     cfgfile.write_text(text.replace("grid_heights: [180.0, 183.0]\n",
                                     "grid_heights: [180.0, 183.0]\n"
                                     "  grid_stride: 2\n"))
-    pipeline_main(["-c", str(cfgfile)])
-    check(wind.stat().st_mtime_ns != s_wind,
-          "state: editing a wind setting rewrites the wind output", failures)
-    check(voxel.stat().st_mtime_ns == s_voxel,
-          "state: a wind-only edit leaves the voxel output alone", failures)
+    warns = run()
+    check(wind.stat().st_mtime_ns == s_wind and nx(wind) == nx_full,
+          "state: a changed setting does NOT rewrite the output", failures)
+    check(any("test_wind" in m and "changed: wind" in m for m in warns),
+          "state: the run warns which section changed ({})".format(warns),
+          failures)
+    check(not any("test_voxel" in m for m in warns)
+          and voxel.stat().st_mtime_ns == s_voxel,
+          "state: a wind-only edit says nothing about the voxel", failures)
+
+    # --overwrite applies it; afterwards the warning is gone
+    run("--overwrite")
     check(nx(wind) < nx_full,
-          "state: the rewritten output reflects the NEW config", failures)
+          "state: --overwrite rewrites with the NEW config", failures)
+    check(not run(), "state: no warning once rewritten", failures)
 
-    # --ignore-state restores the old existence-only behaviour
-    cfgfile.write_text(text)                       # back to full resolution
-    s_wind2 = wind.stat().st_mtime_ns
-    pipeline_main(["-c", str(cfgfile), "--ignore-state"])
-    check(wind.stat().st_mtime_ns == s_wind2,
-          "state: --ignore-state skips on existence alone", failures)
+    # a setting added with its default (a new version) is no change
+    C.DEFAULTS["wind"]["zz_new_setting"] = 5
+    try:
+        warns = run()
+    finally:
+        del C.DEFAULTS["wind"]["zz_new_setting"]
+    check(not warns, "state: a new default setting does not count as a "
+          "change ({})".format(warns), failures)
 
-    # and without it, the revert is picked up again
-    pipeline_main(["-c", str(cfgfile)])
-    check(nx(wind) == nx_full,
-          "state: reverting the config rewrites the output back", failures)
+    # records written by an older version: kept, no warning
+    sf = out / ".palm2gis_state.json"
+    data = json.loads(sf.read_text())
+    sf.write_text(json.dumps({k: {"hash": "0123456789abcdef"}
+                              for k in data}))
+    cfgfile.write_text(text)
+    check(not run(), "state: pre-0.42.1 records cause no warning",
+          failures)
+
+    # --ignore-state: no comparison at all
+    cfgfile.write_text(text.replace("grid_heights: [180.0, 183.0]\n",
+                                    "grid_heights: [180.0, 183.0]\n"
+                                    "  grid_stride: 3\n"))
+    check(not run("--ignore-state"),
+          "state: --ignore-state compares nothing", failures)
+
+    # leave the full-resolution outputs for the checks that follow
+    cfgfile.write_text(text)
+    run("--overwrite")
+    check(nx(wind) == nx_full, "state: back to the fixture outputs",
+          failures)
     return failures
 
 

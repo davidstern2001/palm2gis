@@ -105,7 +105,16 @@ def print_plan(cfg, stages):
                  f"{cfg[stage]['file_from'] or cfg['domain']['static_driver']}")
         for path in stage_outputs(cfg, stage):
             if path.exists() and not cfg.overwrite:
-                action = "keep (exists)"
+                # The basic state is resolved from the drivers only in a
+                # real run, so a dry run leaves it out of the comparison.
+                from .state import SECTION_NAMES
+                changed = [SECTION_NAMES.get(k, k)
+                           for k in cfg.changed_settings(path, stage)
+                           if k not in ("surface_pressure", "pt_surface")]
+                action = ("keep (exists; written with different settings: "
+                          "{} - --overwrite to rewrite)".format(
+                              ", ".join(dict.fromkeys(changed)))
+                          if changed else "keep (exists)")
             elif path.exists():
                 action = "REPLACE"
             else:
@@ -157,8 +166,9 @@ def main(argv=None):
                     version="palm2gis {}".format(_ver),
                     help="print the palm2gis version and exit")
     ap.add_argument("--ignore-state", action="store_true",
-                    help="skip purely on file existence, ignoring the "
-                         "recorded config hash (pre-0.10.0 behaviour)")
+                    help="do not compare existing outputs with the "
+                         "settings that produced them (no 'different "
+                         "settings' warning)")
     ap.add_argument("--log-datetime", action="store_true",
                     help="full date in timestamps (time-only is the default)")
     args = ap.parse_args(argv)
