@@ -31,7 +31,7 @@ SCHEMA = {
                # pre-0.25 names, still accepted:
                "height_above_highest_surface": None,
                "time_from": None, "time_to": None},
-    "time": {"from": None, "to": None},
+    "time": {"from": None, "to": None, "every": None},
     "celsius": None,             # pre-0.25; advanced.units now
     "voxel": {"enabled": None, "variables": None, "netcdf": _OUT_FILE},
     "surfaces": {"enabled": None, "variables": None,
@@ -297,7 +297,8 @@ def _time_window(user, reg, notes):
     if not isinstance(blk, dict):
         raise LayoutError(f"time must be a block with from: and to: lines, "
                           f"got {blk!r}.")
-    out = {"time_from": blk.get("from"), "time_to": blk.get("to")}
+    out = {"time_from": blk.get("from"), "time_to": blk.get("to"),
+           "time_every": blk.get("every")}
     for old, new in (("time_from", "from"), ("time_to", "to")):
         if reg.get(old) is not None:
             notes.append(f"region.{old} is now time.{new} (old name still "
@@ -377,7 +378,8 @@ def translate(user):
                      ("ymax", ymax),
                      ("zmax", _height(reg, notes)),
                      ("time_from", window["time_from"]),
-                     ("time_to", window["time_to"])):
+                     ("time_to", window["time_to"]),
+                     ("time_every", window["time_every"])):
         _set(out, "bounds", key, val)
     for key in ("skip_times", "n_times", "time_end", "time_step",
                 "time_start"):
@@ -580,6 +582,7 @@ def translate(user):
 MESSAGE_NAMES = {
     "bounds.time_from": "time.from",
     "bounds.time_to": "time.to",
+    "bounds.time_every": "time.every",
     "bounds.zmax": "region.height_above_surface",
     "bounds.x0": "region.x", "bounds.xmax": "region.x",
     "bounds.y0": "region.y", "bounds.ymax": "region.y",

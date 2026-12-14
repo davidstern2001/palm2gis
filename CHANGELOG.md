@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.40.0
+
+**Every n minutes: `time.every`** *(new setting)*
+
+- `time.every: 30` keeps only the records 30 minutes apart inside the
+  `time.from` .. `time.to` window, in voxel, wind and surfaces. A bare
+  number is minutes; `'1h'`, `'90min'` or `'600s'` work too; `null` (the
+  default) keeps every record.
+- Counted from `time.from`, or from `origin_time` when `from` is unset,
+  not from each file's first record, so files written at different
+  intervals (a 10-minute 3D file, an hourly surface file) keep the same
+  moments.
+- A spacing finer than a file's own interval keeps every record, and one
+  that is not a multiple of it keeps only the records that land on it;
+  both warn. One that keeps nothing stops the run with a message.
+- The selection line in the log now states how many records were taken:
+  `19 record(s), 107..125 of 144, selected (...)`.
+
 ## 0.39.1
 
 **3D output with `zu`/`zw` axes is read** *(fix)*

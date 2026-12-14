@@ -96,9 +96,13 @@ region:
 #   '6h' / '90min'       offset from origin_time
 #   3600                 seconds since origin_time
 # Always QUOTE clock times: unquoted, YAML reads 13:00 as a number.
+# every: keep only every n minutes inside the window (30 = 30 min; '1h'
+# works too), counted from `from` (or origin_time); null = every record.
+# Use a multiple of the files' output interval.
 time:
     #from: null
     #to: null
+    #every: null
 
 
 # ---------------------------------------------------------------------

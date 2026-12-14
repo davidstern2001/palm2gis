@@ -690,6 +690,85 @@ def parse_time_bound(value, origin_time, key, after=None):
         "time (\"13:00\").".format(key, s))
 
 
+def parse_time_every(value, key="bounds.time_every"):
+    """time.every - the spacing of the records to keep, in SECONDS.
+
+    A bare number is MINUTES (`every: 30`); a string may carry a unit
+    ("30min", "1h", "600s"). None / "" / 0 means every record.
+    """
+    if value is None or value == "" or value == 0:
+        return None
+    if isinstance(value, bool):
+        raise RuntimeError("{}: expected minutes, got {!r}.".format(
+            key, value))
+    if isinstance(value, (int, float)):
+        sec = float(value) * 60.0
+    else:
+        m = _OFFSET_RE.match(str(value).strip())
+        if not m:
+            raise RuntimeError(
+                "{}: cannot read {!r} as an interval. Use minutes (30) or "
+                "a unit (\"30min\", \"1h\").".format(key, value))
+        num, unit = m.groups()
+        unit = (unit or "min").lower()
+        if unit not in _UNIT_S:
+            raise RuntimeError(
+                "{}: unknown time unit {!r} in {!r} (use s, min, h or d)."
+                .format(key, unit, value))
+        sec = float(num) * _UNIT_S[unit]
+    if not sec > 0:
+        raise RuntimeError("{}: the interval must be positive, got {!r}."
+                           .format(key, value))
+    return sec
+
+
+def _thin_records(its, times, every, anchor, grid, label):
+    """Keep the records of *its* that fall on anchor + n * every.
+
+    The grid is anchored on time.from (or origin_time), NOT on the first
+    record of the file, so a 10-minute 3D file and an hourly surface file
+    keep the same moments.
+    """
+    idx = np.asarray(its, dtype=int)
+    t = times[idx]
+    if not np.isfinite(t).all():
+        raise RuntimeError(
+            "{}time.every needs real timestamps, but this file carries "
+            "none and none could be rebuilt. Set advanced.time_axis.step, "
+            "or remove time.every.".format(label))
+    d = np.diff(t)
+    file_dt = float(np.median(d)) if d.size else None
+    tol = float(np.clip(0.5 * file_dt, 1.0, 60.0)) if file_dt else 1.0
+    tol = min(tol, 0.1 * every)
+    phase = np.mod(t - anchor, every)
+    keep = np.minimum(phase, every - phase) <= tol
+    kept = [int(i) for i in idx[keep]]
+
+    def _mins(sec):
+        return "{:g} min".format(sec / 60.0)
+
+    if file_dt and every < file_dt - tol:
+        warning("{}time.every = {} is finer than this file's own interval "
+                "({}) - every record kept.", label, _mins(every),
+                _mins(file_dt))
+    elif file_dt and abs(every / file_dt - round(every / file_dt)) \
+            * file_dt > tol:
+        warning("{}time.every = {} is not a multiple of this file's "
+                "interval ({}) - only records that land on it are kept.",
+                label, _mins(every), _mins(file_dt))
+    if not kept:
+        raise RuntimeError(
+            "{}time.every = {} keeps no record: none of the {} selected "
+            "record(s) ({} .. {}) falls on a multiple of it counted from "
+            "{}.".format(label, _mins(every), idx.size,
+                         _fmt_stamp(grid, float(t[0])),
+                         _fmt_stamp(grid, float(t[-1])),
+                         _fmt_stamp(grid, anchor)))
+    info("{}time.every = {}: {} of {} records kept.", label, _mins(every),
+         len(kept), idx.size)
+    return kept
+
+
 # Windows already resolved in this run, so a later stage can notice that it
 # is converting a different period than an earlier one - the exact failure
 # that index-based selection causes across files of unequal interval.
@@ -884,6 +963,12 @@ def select_times(cfg, nc, tag="", grid=None, source=""):
     # ---- snap to the nominal output interval ----------------------------
     times = regularize_times(times, its, grid, tag, source)
 
+    # ---- every n minutes (time.every) -----------------------------------
+    every = parse_time_every(bnd.get("time_every"))
+    if every:
+        its = _thin_records(its, times, every, t0 if t0 is not None else 0.0,
+                            grid, label)
+
     # ---- report, and cross-check against the other stages ---------------
     sel_t = times[np.asarray(its)]
     span = ""
@@ -893,8 +978,8 @@ def select_times(cfg, nc, tag="", grid=None, source=""):
     if len(its) == n_all:
         debug("{}all {} records selected{}.", label, n_all, span)
     else:
-        info("{}records {}..{} of {} selected{}.", label, its[0], its[-1],
-             n_all, span)
+        info("{}{} record(s), {}..{} of {}, selected{}.", label, len(its),
+             its[0], its[-1], n_all, span)
 
     if np.isfinite(sel_t).all() and tag:
         lo, hi = float(sel_t[0]), float(sel_t[-1])

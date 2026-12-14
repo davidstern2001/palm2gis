@@ -112,6 +112,11 @@ DEFAULTS = {
         # ignored.
         "time_from": None,
         "time_to": None,
+        # Keep only every n minutes inside the window: a bare number is
+        # minutes, a string may carry a unit ("30min", "1h"). Counted from
+        # time_from (or origin_time), so files of different output
+        # interval keep the same moments. null = every record.
+        "time_every": None,
         # ---- window in RECORD INDICES (simple, but per-file) -------------
         "skip_times": 0,
         # NUMBER of records to convert, counted from skip_times. The
@@ -619,6 +624,8 @@ class Config:
                                       "bounds.time_from")
             parse_time_bound(c["bounds"].get("time_to"), ref,
                              "bounds.time_to", after=dt0)
+            from .steps.georef import parse_time_every
+            parse_time_every(c["bounds"].get("time_every"))
         except RuntimeError as exc:
             raise ConfigError(str(exc))
 

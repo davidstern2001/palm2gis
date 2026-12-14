@@ -1179,6 +1179,62 @@ def _verify_missing_zu_axis(tmp):
     return failures
 
 
+def verify_time_every(tmp, out, pipeline_main):
+    """time.every keeps only the records n minutes apart, counted from
+    time.from (or origin_time), in every stage."""
+    from netCDF4 import Dataset
+    from palm2gis.layout import _time_window
+    from palm2gis.steps.georef import parse_time_every
+
+    failures = []
+    forms = {30: 1800.0, "30": 1800.0, "30min": 1800.0, "1h": 3600.0,
+             "600s": 600.0, 0.5: 30.0, None: None, 0: None}
+    got = {k: parse_time_every(k) for k in forms}
+    check(got == forms, "time.every: minutes, units and null are read "
+          "({})".format(got), failures)
+    for bad in ("-5", "abc", "5 parsecs", True):
+        try:
+            parse_time_every(bad)
+            ok = False
+        except RuntimeError:
+            ok = True
+        check(ok, "time.every: {!r} is refused".format(bad), failures)
+    win = _time_window({"time": {"every": 20}}, {}, [])
+    check(win.get("time_every") == 20,
+          "time.every: the new-layout key reaches the stages", failures)
+
+    # 10-minute records at 0, 600, 1200 s: every 20 min keeps 0 and 1200.
+    cfg = tmp / "config_every.yaml"
+    cfg.write_text(
+        (tmp / "config.yaml").read_text()
+        .replace("bounds:\n  zmax: 10", "bounds:\n  zmax: 10\n"
+                 "  time_every: 20")
+        .replace("file_to: test_voxel.nc", "file_to: test_voxel_every.nc"))
+    rc = pipeline_main(["-c", str(cfg), "--stages", "voxel", "--overwrite"])
+    check(rc == 0, "time.every: the voxel stage runs with it", failures)
+    if rc == 0:
+        with Dataset(out / "test_voxel_every.nc") as nc:
+            t = [float(v) for v in nc["time"][:]]
+        check(t == [0.0, 1200.0],
+              "time.every: 20 min on a 10-min file keeps 0 and 1200 s "
+              "(got {})".format(t), failures)
+
+    # Anchored on time.from: from 600 s, every 20 min keeps 600 only.
+    cfg2 = tmp / "config_every2.yaml"
+    cfg2.write_text(
+        cfg.read_text()
+        .replace("  time_every: 20", "  time_every: 20\n  time_from: 600")
+        .replace("test_voxel_every.nc", "test_voxel_every2.nc"))
+    rc = pipeline_main(["-c", str(cfg2), "--stages", "voxel", "--overwrite"])
+    if rc == 0:
+        with Dataset(out / "test_voxel_every2.nc") as nc:
+            t = [float(v) for v in nc["time"][:]]
+    check(rc == 0 and t == [600.0],
+          "time.every: counted from time.from (got {})".format(
+              t if rc == 0 else "rc {}".format(rc)), failures)
+    return failures
+
+
 def verify_fill_times(tmp, pipeline_main):
     """Some PALM surface files leave the time variable at its _FillValue
     (~1e36). Those values must never be treated as seconds - they overflow
@@ -2292,6 +2348,7 @@ def main():
         failures += verify_layout(tmp, pipeline_main)
         failures += verify_t_surface_rename(tmp)
         failures += verify_fill_times(tmp, pipeline_main)
+        failures += verify_time_every(tmp, tmp / "out", pipeline_main)
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()

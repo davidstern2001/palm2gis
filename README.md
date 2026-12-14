@@ -198,8 +198,14 @@ A stage runs when its section is present; `enabled: false` switches it off witho
 **Select the timestep window in time, not in record indices.** PALM keeps separate output intervals for 3D and surface output — `dt_data_output_av` and `dt_dosurf_av` — so a single run routinely produces a 10-minute 3D file next to an hourly surface file. A record index is then meaningful for one file only: `advanced.records.skip: 18` starts 3 hours into the 3D file and 18 hours into the surface file, and the stages quietly convert two different periods. `time.from` / `time.to` state the window once and each stage resolves it against its own time axis. Accepted forms are an absolute time (`'2023-08-24 13:00'`), a clock time (`'13:00'`, first occurrence after `origin_time`), an offset (`'18h'`, `'90min'`) or seconds since `origin_time`. Both ends are inclusive, either may be left `null` for "from the first record" / "to the last", and the run reports what each stage picked:
 
 ```
-[surfaces] records 17..20 of 24 selected (2023-08-24 13:00:00 .. 2023-08-24 16:00:00).
-[voxel]    records 107..125 of 144 selected (2023-08-24 13:00:00 .. 2023-08-24 16:00:00).
+[surfaces] 4 record(s), 17..20 of 24, selected (2023-08-24 13:00:00 .. 2023-08-24 16:00:00).
+[voxel]    19 record(s), 107..125 of 144, selected (2023-08-24 13:00:00 .. 2023-08-24 16:00:00).
+```
+
+**Every n minutes.** `time.every: 30` keeps only the records 30 minutes apart inside the window; a bare number is minutes, and `'1h'` or `'600s'` work too. The spacing is counted from `time.from` (from `origin_time` when `from` is unset), not from each file's first record, so the 10-minute 3D file and the hourly surface file keep the same moments. Use a multiple of each file's own output interval: a finer spacing keeps every record, and one that is not a multiple keeps only the records that land on it, each with a warning. The run reports how many were kept:
+
+```
+[voxel] time.every = 30 min: 13 of 37 records kept.
 ```
 
 Quote clock times. Unquoted, YAML 1.1 reads `13:00` as the sexagesimal number 780, which would arrive as an offset in seconds; the config is rejected with an explanation rather than converting the wrong hours.
