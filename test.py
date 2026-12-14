@@ -1353,6 +1353,47 @@ def verify_multipatch_rows(tmp, out, pipeline_main):
           "mp rows: a shapefile past 2 GB is refused, nothing left behind "
           "({})".format(left), failures)
 
+    # t_surface alone, columns layout: derived from theta_surface, one
+    # field per record named by its UTC time
+    plan = S.output_vars({"variables": [], "derive_t_surface": True},
+                         {"theta_surface"})
+    check(plan == [("t_surface", "theta_surface", True)],
+          "mp time: t_surface alone is derived from theta_surface ({})"
+          .format(plan), failures)
+    cfg_t = tmp / "config_mp_time.yaml"
+    cfg_t.write_text(
+        (tmp / "config.yaml").read_text()
+        .replace("file_from: test_surf", "file_from: test_surf_rows")
+        .replace("output_dir: ./out", "output_dir: ./out_mp_time")
+        .replace('variables: ["theta_surface"]', "variables: []"))
+    rc = pipeline_main(["-c", str(cfg_t), "--stages", "surfaces"])
+    shp_t = tmp / "out_mp_time" / "test_surfaces.shp"
+    if rc == 0 and shp_t.exists():
+        tc = pyogrio.read_dataframe(shp_t)
+        want_f = ["t0715_0800", "t0715_0810", "t0715_0820"]
+        vf = [c for c in tc.columns if c not in
+              ("geometry", "elem_id", "orient", "azimuth", "z", "z_agl")]
+        check(vf == want_f, "mp time: fields named by UTC time ({})"
+              .format(vf), failures)
+        ok = len(tc) == n_el
+        for n, f in enumerate(want_f):
+            if f in tc.columns:
+                r = rows[rows["time"] == want_t[n]].sort_values("elem_id")
+                ok &= _np.allclose(r["t_surface"].to_numpy(),
+                                   tc.sort_values("elem_id")[f].to_numpy())
+        check(ok, "mp time: one feature per element, values match the "
+              "rows layout", failures)
+    else:
+        check(False, "mp time: t_surface alone writes the MultiPatch",
+              failures)
+    import datetime as _dt
+    _a = _dt.datetime(2023, 8, 23, 22, 0, tzinfo=_dt.timezone.utc)
+    check(S._time_field_names([None], [0]) is None
+          and S._time_field_names([_a, _a + _dt.timedelta(seconds=30)],
+                                  [0, 1]) is None,
+          "mp time: no time, or names not unique -> <code>_<nnn> names",
+          failures)
+
     # the layout setting in the new config layout
     from palm2gis.layout import LayoutError, _mp_layout
     check(_mp_layout({"all_elements_multipatch": {"layout": "rows"}})

@@ -484,10 +484,10 @@ def translate(user):
                          for v in variables]
             variables = list(dict.fromkeys(variables))
         others = [v for v in variables if v != "t_surface"]
-        # t_surface next to another variable means "ensure it": PALM's own
-        # if the file has it, derived from the potential temperature if
-        # not. Listed alone it can only be PALM's own.
-        derive = "t_surface" in variables and bool(others)
+        # t_surface means "ensure it": PALM's own if the file has it,
+        # derived from the file's surface potential temperature if not -
+        # also when it is listed alone.
+        derive = "t_surface" in variables
         out["surfaces"] = {
             "enabled": True, "file_from": inp["surface_data"],
             "prefix": prefix,

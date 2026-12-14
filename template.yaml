@@ -142,7 +142,8 @@ voxel:
 surfaces:
     #enabled: true
     # t_surface = actual skin temperature: PALM's own if the file has it,
-    # otherwise derived from theta_surface (a POTENTIAL temperature).
+    # otherwise derived from theta_surface (a POTENTIAL temperature) -
+    # also when listed alone: [t_surface] writes only that.
     variables: [theta_surface, t_surface]
 
     # Which format for what:
@@ -156,7 +157,9 @@ surfaces:
     #                             published as a 3D object scene layer:
     #                             one feature per element, one field per
     #                             variable and record (<var>_<nnn>, map
-    #                             in <name>_fields.csv), NoData -9999
+    #                             in <name>_fields.csv), NoData -9999;
+    #                             with ONE variable the fields are named
+    #                             by their UTC time, e.g. t0823_2200
     all_elements_gpkg:           # GeoPackage - mainly QGIS
         file: '{name}_surfaces.gpkg'
     all_elements_fgdb:           # File Geodatabase - local ArcGIS Pro

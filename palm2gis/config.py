@@ -728,7 +728,8 @@ class Config:
             if not c["surfaces"]["file_from"]:
                 raise ConfigError("surfaces.file_from is required when "
                                   "surfaces.enabled: true.")
-            if not c["surfaces"]["variables"]:
+            if not (c["surfaces"]["variables"]
+                    or c["surfaces"]["derive_t_surface"]):
                 raise ConfigError("surfaces.variables must list at least "
                                   "one variable.")
         if c["wind"]["enabled"]:
