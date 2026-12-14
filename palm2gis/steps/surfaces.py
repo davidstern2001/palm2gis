@@ -312,6 +312,34 @@ def _element_frames(cfg, grid, nc, its, times, xs, ys, zs, zen, az, idx):
                                       crs=grid.reproj.crs)
 
 
+# GDAL writes MultiPatch into a File Geodatabase (OpenFileGDB's
+# CREATE_MULTIPATCH layer option) from 3.11 on. An older GDAL ignores the
+# option with a mere RuntimeWarning, creates a POLYGON layer, and then
+# refuses every face: "Can only insert a Polygon/MultiPolygon/CurvePolygon/
+# MultiSurface in a esriGeometryPolygon layer" - after the whole surface
+# file has been read. Checked empirically: 3.9.1 and 3.10.3 fail, 3.11.4
+# and 3.12.4 write it.
+FGDB_MULTIPATCH_GDAL = (3, 11, 0)
+
+
+def fgdb_multipatch_problem():
+    """None if this GDAL can write the .gdb, else the message saying why
+    not and how to fix it."""
+    have = tuple(pyogrio.__gdal_version__)
+    if have >= FGDB_MULTIPATCH_GDAL:
+        return None
+    return (
+        "surfaces.all_elements_fgdb: the File Geodatabase is written as "
+        "MultiPatch, which needs GDAL {need} or newer; this environment "
+        "has GDAL {have} (pyogrio {pyo}). Update it - in a conda "
+        "environment: conda install -c conda-forge \"gdal>={need}\" "
+        "pyogrio; with pip: pip install -U \"pyogrio>=0.12\" (its wheels "
+        "bundle GDAL {need}+). Or set all_elements_fgdb.file: null to "
+        "skip the .gdb.".format(
+            need="{}.{}".format(*FGDB_MULTIPATCH_GDAL[:2]),
+            have=pyogrio.__gdal_version_string__, pyo=pyogrio.__version__))
+
+
 def _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs, zen, az, idx,
                    path, layer):
     """Write the same elements as MultiPatch into a File Geodatabase.
@@ -619,6 +647,8 @@ def stage_surfaces(cfg, grid):
     if not (do_all or do_fgdb or do_mp):
         info("[surfaces] nothing to write, skipping.")
         return
+    if do_fgdb and fgdb_multipatch_problem():
+        raise RuntimeError(fgdb_multipatch_problem())
 
     with Dataset(cfg.resolve(sf["file_from"]), "r") as nc:
         its, times = select_times(cfg, nc, "surfaces", grid, cfg["surfaces"]["file_from"])
@@ -637,13 +667,17 @@ def stage_surfaces(cfg, grid):
             _all_elements_gpkg(cfg, grid, nc, its, times, xs, ys, zs, zen,
                                az, sel, all_path)
         if do_fgdb:
-            idx_all = np.where(sel)[0]
-            _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs, zen,
-                           az, idx_all, fgdb_path, "surfaces")
-            wall_idx = np.where(sel & (np.abs(zen - 90.0) < 1.0e-3))[0]
-            if wall_idx.size:
-                _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs,
-                               zen, az, wall_idx, fgdb_path, "walls")
+            # Built as <name>.gdb.partial and moved into place only when
+            # both layers are written: a failed write used to leave a
+            # half-built .gdb that the next run kept as "exists".
+            with cfg.atomic_output(fgdb_path, "surfaces") as tmp_gdb:
+                idx_all = np.where(sel)[0]
+                _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs, zen,
+                               az, idx_all, tmp_gdb, "surfaces")
+                wall_idx = np.where(sel & (np.abs(zen - 90.0) < 1.0e-3))[0]
+                if wall_idx.size:
+                    _elements_fgdb(cfg, grid, nc, its, times, xs, ys, zs,
+                                   zen, az, wall_idx, tmp_gdb, "walls")
         if do_mp:
             _elements_multipatch(cfg, grid, nc, its, times, xs, ys, zs,
                                  zen, az, np.where(sel)[0], mp_path)

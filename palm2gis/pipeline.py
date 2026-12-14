@@ -113,6 +113,19 @@ def print_plan(cfg, stages):
             log.info(f"      {action}: {path}")
 
 
+def _preflight(cfg, stages):
+    """A message if an output this run would write cannot be written in
+    this environment, else None."""
+    sf = cfg["surfaces"]
+    if "surfaces" in stages and sf["enabled"] and sf["write_fgdb"]:
+        from .steps.surfaces import fgdb_multipatch_problem
+        gdb = cfg.out_path(sf["fgdb_to"]
+                           or "{}surfaces.gdb".format(sf["prefix"]))
+        if cfg.overwrite or not gdb.exists():
+            return fgdb_multipatch_problem()
+    return None
+
+
 # ------------------------------
 # 3. CLI ENTRY
 # ------------------------------
@@ -199,6 +212,13 @@ def main(argv=None):
     log.info(f"output dir: {cfg.output_dir}")
     log.debug(f"project: {cfg['project']['name']}")
     log.debug(f"stages: {' -> '.join(stages)}")
+
+    # Requirements of the outputs this run will actually write, checked
+    # before any stage starts (and in a dry run), not halfway through.
+    problem = _preflight(cfg, stages)
+    if problem:
+        log.error(problem)
+        return 1
 
     if args.dry_run:
         print_plan(cfg, stages)

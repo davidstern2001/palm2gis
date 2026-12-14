@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.41.1
+
+**File Geodatabase on GDAL older than 3.11** *(fix)*
+
+- GDAL writes MultiPatch into a File Geodatabase only from 3.11. An
+  older GDAL ignored the `CREATE_MULTIPATCH` option with a bare
+  `RuntimeWarning`, created a polygon layer, and the surfaces stage then
+  failed after reading the whole surface file: `Can only insert a
+  Polygon/MultiPolygon/CurvePolygon/MultiSurface in a esriGeometryPolygon
+  layer`. The run now stops before any stage starts, and in `--dry-run`,
+  with the GDAL version found and how to update it (`conda install -c
+  conda-forge "gdal>=3.11" pyogrio`, or `pip install -U "pyogrio>=0.12"`)
+  or to skip the `.gdb` (`all_elements_fgdb.file: null`). A run that
+  does not write the `.gdb` (e.g. `--stages voxel`) is not blocked.
+  Checked against GDAL 3.9.1 and 3.10.3 (fail) and 3.11.4 and 3.12.4.
+- The `.gdb` is built as `<name>.partial.gdb` and moved into place only
+  when both feature classes are written. A failed write used to leave a
+  half-built `.gdb` that the next run kept as "exists".
+- `requirements.txt` asks for `pyogrio>=0.12` (bundling GDAL 3.11+).
+
 ## 0.41.0
 
 **Time zones: UTC, said and selectable** *(new setting; fix that changes

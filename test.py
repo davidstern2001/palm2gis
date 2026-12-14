@@ -1179,6 +1179,64 @@ def _verify_missing_zu_axis(tmp):
     return failures
 
 
+def verify_fgdb_guard(tmp, pipeline_main):
+    """An old GDAL cannot write MultiPatch into a .gdb; that must stop the
+    run before any stage (and in a dry run), and a failed .gdb write must
+    leave nothing a rerun would keep."""
+    import pyogrio
+    from palm2gis.config import Config
+    from palm2gis.steps import surfaces as S
+
+    failures = []
+    check(S.fgdb_multipatch_problem() is None,
+          "fgdb: this environment's GDAL {} writes MultiPatch".format(
+              pyogrio.__gdal_version_string__), failures)
+    real = pyogrio.__gdal_version__
+    cfg = tmp / "config.yaml"
+    try:
+        pyogrio.__gdal_version__ = (3, 10, 3)
+        msg = S.fgdb_multipatch_problem() or ""
+        check("GDAL 3.11 or newer" in msg and "file: null" in msg,
+              "fgdb: GDAL 3.10 is refused with the fix in the message",
+              failures)
+        out = tmp / "out_fgdb_guard"
+        c = cfg.read_text().replace("output_dir: ./out",
+                                    "output_dir: ./out_fgdb_guard")
+        g = tmp / "config_fgdb_guard.yaml"
+        g.write_text(c.replace("  write_multipatch: true",
+                               "  write_multipatch: true\n"
+                               "  write_fgdb: true"))
+        rc = pipeline_main(["-c", str(g), "--dry-run"])
+        check(rc == 1, "fgdb: a dry run stops on an old GDAL", failures)
+        rc = pipeline_main(["-c", str(g), "--stages", "canopy"])
+        check(rc == 0 and not (out / "test_surfaces.gdb").exists(),
+              "fgdb: a run without surfaces is not blocked", failures)
+    finally:
+        pyogrio.__gdal_version__ = real
+
+    # atomic_output on a directory: discarded on failure, replaced whole
+    conf = Config(str(cfg))
+    gdb = tmp / "atomic_test.gdb"
+    try:
+        with conf.atomic_output(gdb, "surfaces") as t:
+            t.mkdir()
+            (t / "a00000001.gdbtable").write_text("x")
+            raise RuntimeError("simulated GDAL failure")
+    except RuntimeError:
+        pass
+    left = sorted(p.name for p in tmp.glob("atomic_test*"))
+    check(left == [], "fgdb: a failed write leaves no .gdb behind "
+          "({})".format(left), failures)
+    for content in ("old", "new"):
+        with conf.atomic_output(gdb, "surfaces") as t:
+            t.mkdir()
+            (t / "marker").write_text(content)
+    check((gdb / "marker").read_text() == "new"
+          and not (tmp / "atomic_test.partial.gdb").exists(),
+          "fgdb: a rewritten .gdb replaces the old one whole", failures)
+    return failures
+
+
 def verify_shipped_configs():
     """template.yaml and config/example_minimal.yaml must load under the
     current schema, and the README must show the example as it is."""
@@ -2439,6 +2497,7 @@ def main():
         failures += verify_time_every(tmp, tmp / "out", pipeline_main)
         failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
         failures += verify_shipped_configs()
+        failures += verify_fgdb_guard(tmp, pipeline_main)
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()

@@ -5,6 +5,9 @@ pyproj>=3.4
 rasterio>=1.3
 geopandas>=1.0
 shapely>=2.0
+# the File Geodatabase surface output (MultiPatch) needs GDAL >= 3.11:
+# pyogrio >= 0.12 from pip bundles it; with conda, gdal>=3.11
+pyogrio>=0.12
 # time zone names (Europe/Prague) on Windows, which has no zone database
 tzdata; platform_system == "Windows"
 # optional: field aliases in the File Geodatabase (needs GDAL >= 3.8)

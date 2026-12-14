@@ -2,6 +2,7 @@
 
 import copy
 import os
+import shutil
 import re
 from contextlib import contextmanager
 from pathlib import Path
@@ -583,17 +584,30 @@ class Config:
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".partial")
-        if tmp.exists():
-            tmp.unlink()
+        # GDAL recognises a File Geodatabase only by the .gdb ending, so
+        # its temporary twin is <name>.partial.gdb.
+        tmp = (path.with_name(path.stem + ".partial.gdb")
+               if path.suffix.lower() == ".gdb"
+               else path.with_name(path.name + ".partial"))
+
+        def _remove(p):
+            # A File Geodatabase is a DIRECTORY.
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            elif p.exists():
+                p.unlink()
+
+        _remove(tmp)
         try:
             yield tmp
         except BaseException:
             if tmp.exists():
-                tmp.unlink()
+                _remove(tmp)
                 debug("{}discarded the partial {}",
                       "[{}] ".format(tag) if tag else "", tmp.name)
             raise
+        if tmp.is_dir() and path.exists():
+            _remove(path)               # os.replace cannot overwrite a dir
         os.replace(tmp, path)
 
     def note_written(self, path, tag=""):

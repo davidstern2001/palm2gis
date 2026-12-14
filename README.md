@@ -48,7 +48,8 @@ pip install -r requirements.txt
 #    Tested with Python 3.13, numpy 2.5, netCDF4 1.7, geopandas 1.2,
 #    shapely 2.2, pyproj 3.8, pyogrio 0.13, GDAL 3.12, PROJ 9.8. Install
 #    GDAL, rasterio and pyproj from ONE source (all conda-forge or all
-#    pip) - see the PROJ note below.
+#    pip) - see the PROJ note below. The File Geodatabase surface output
+#    (MultiPatch) needs GDAL >= 3.11; the rest runs on older GDAL.
 
 # 2. Check that the environment works. This builds a small synthetic dataset
 #    in a temporary directory, runs the whole pipeline over it and verifies
@@ -244,7 +245,7 @@ If the names were changed, the contents tell them apart: the 3D output is a grid
 
 The unstructured surface elements are classified by orientation, the same `zenith`/`azimuth` logic `paraview_vis` used to pick quad geometry, and reconstructed as the same quads the VTU writer produced, but as georeferenced 3D features. Elements with any other zenith than 0 or 90 (sloped roofs) are counted and reported in a warning rather than silently dropped.
 
-**Face normals.** Every quad's corners run counter-clockwise seen from outside, so its normal (right-hand rule) points out of the building into the air: up for roofs and ground, down for `down` faces, towards the wall's azimuth for walls. That is the front face in Blender, OpenGL and CityGML, and it holds in all three formats. The `.gdb` is MultiPatch rather than PolygonZ for this reason: for a polygon layer GDAL rewrites each ring into Esri's clockwise-from-above order, which turns roofs upside down and gives a wall, which has no area seen from above, a direction decided by rounding noise in its reprojected corners. Before 0.37.0 north and west walls and `down` faces were wound inwards in every format, and the `.gdb` walls pointed in or out at random.
+**Face normals.** Every quad's corners run counter-clockwise seen from outside, so its normal (right-hand rule) points out of the building into the air: up for roofs and ground, down for `down` faces, towards the wall's azimuth for walls. That is the front face in Blender, OpenGL and CityGML, and it holds in all three formats. The `.gdb` is MultiPatch rather than PolygonZ, which needs **GDAL 3.11 or newer** (older GDAL cannot create a MultiPatch layer in a File Geodatabase; the run then stops at the start with the fix, see 0.41.1 in the changelog), for this reason: for a polygon layer GDAL rewrites each ring into Esri's clockwise-from-above order, which turns roofs upside down and gives a wall, which has no area seen from above, a direction decided by rounding noise in its reprojected corners. Before 0.37.0 north and west walls and `down` faces were wound inwards in every format, and the `.gdb` walls pointed in or out at random.
 
 The element layers hold **every** face of the static driver's geometry in a single layer, horizontal faces as dx × dy quads at their own height and walls as dz-tall vertical quads, each carrying the configured variables. The `orient` column (`up`, `down`, `wall_N`, `wall_E`, `wall_S`, `wall_W`) drives symbology and filtering, and `z_agl` (face height minus that column's terrain) separates roofs from ground **without** needing `buildings_2d`, which some static drivers leave empty. In a 3D scene this is the layer that shows a whole city block's surface temperature — roofs and every wall facing — at once. It is also by far the largest output: rows = elements × timesteps, and the run warns above two million.
 
