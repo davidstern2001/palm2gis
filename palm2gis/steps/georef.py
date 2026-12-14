@@ -693,29 +693,36 @@ def parse_time_bound(value, origin_time, key, after=None):
 def parse_time_every(value, key="bounds.time_every"):
     """time.every - the spacing of the records to keep, in SECONDS.
 
-    A bare number is MINUTES (`every: 30`); a string may carry a unit
-    ("30min", "1h", "600s"). None / "" / 0 means every record.
+    The unit is REQUIRED ("30min", "1h", "600s"), so the config says what
+    it means: a bare 30 could be seconds (as in time.from) or minutes.
+    None / "" means every record.
     """
-    if value is None or value == "" or value == 0:
+    if value is None or value == "":
         return None
+    hint = ("Give it with a unit, e.g. every: 30min (or 1h, 600s); "
+            "null keeps every record.")
     if isinstance(value, bool):
-        raise RuntimeError("{}: expected minutes, got {!r}.".format(
-            key, value))
+        raise RuntimeError("{}: expected an interval, got {!r}. {}".format(
+            key, value, hint))
     if isinstance(value, (int, float)):
-        sec = float(value) * 60.0
-    else:
-        m = _OFFSET_RE.match(str(value).strip())
-        if not m:
-            raise RuntimeError(
-                "{}: cannot read {!r} as an interval. Use minutes (30) or "
-                "a unit (\"30min\", \"1h\").".format(key, value))
-        num, unit = m.groups()
-        unit = (unit or "min").lower()
-        if unit not in _UNIT_S:
-            raise RuntimeError(
-                "{}: unknown time unit {!r} in {!r} (use s, min, h or d)."
-                .format(key, unit, value))
-        sec = float(num) * _UNIT_S[unit]
+        raise RuntimeError(
+            "{}: {!r} has no unit - minutes or seconds? {}".format(
+                key, value, hint))
+    m = _OFFSET_RE.match(str(value).strip())
+    if not m:
+        raise RuntimeError("{}: cannot read {!r} as an interval. {}".format(
+            key, value, hint))
+    num, unit = m.groups()
+    if not unit:
+        raise RuntimeError(
+            "{}: {!r} has no unit - minutes or seconds? {}".format(
+                key, value, hint))
+    unit = unit.lower()
+    if unit not in _UNIT_S:
+        raise RuntimeError(
+            "{}: unknown time unit {!r} in {!r} (use s, min, h or d)."
+            .format(key, unit, value))
+    sec = float(num) * _UNIT_S[unit]
     if not sec > 0:
         raise RuntimeError("{}: the interval must be positive, got {!r}."
                            .format(key, value))

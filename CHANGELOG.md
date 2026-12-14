@@ -4,9 +4,10 @@
 
 **Every n minutes: `time.every`** *(new setting)*
 
-- `time.every: 30` keeps only the records 30 minutes apart inside the
-  `time.from` .. `time.to` window, in voxel, wind and surfaces. A bare
-  number is minutes; `'1h'`, `'90min'` or `'600s'` work too; `null` (the
+- `time.every: 30min` keeps only the records 30 minutes apart inside the
+  `time.from` .. `time.to` window, in voxel, wind and surfaces. The unit
+  is required (`30min`, `1h`, `600s`): a bare `30` is refused with a
+  message, since it could mean seconds as easily as minutes. `null` (the
   default) keeps every record.
 - Counted from `time.from`, or from `origin_time` when `from` is unset,
   not from each file's first record, so files written at different

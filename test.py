@@ -1187,20 +1187,20 @@ def verify_time_every(tmp, out, pipeline_main):
     from palm2gis.steps.georef import parse_time_every
 
     failures = []
-    forms = {30: 1800.0, "30": 1800.0, "30min": 1800.0, "1h": 3600.0,
-             "600s": 600.0, 0.5: 30.0, None: None, 0: None}
+    forms = {"30min": 1800.0, "30 min": 1800.0, "1h": 3600.0,
+             "1.5h": 5400.0, "600s": 600.0, None: None, "": None}
     got = {k: parse_time_every(k) for k in forms}
-    check(got == forms, "time.every: minutes, units and null are read "
+    check(got == forms, "time.every: intervals with a unit and null are read "
           "({})".format(got), failures)
-    for bad in ("-5", "abc", "5 parsecs", True):
+    for bad in (30, "30", 0, "0min", "-5min", "abc", "5 parsecs", True):
         try:
             parse_time_every(bad)
             ok = False
         except RuntimeError:
             ok = True
         check(ok, "time.every: {!r} is refused".format(bad), failures)
-    win = _time_window({"time": {"every": 20}}, {}, [])
-    check(win.get("time_every") == 20,
+    win = _time_window({"time": {"every": "20min"}}, {}, [])
+    check(win.get("time_every") == "20min",
           "time.every: the new-layout key reaches the stages", failures)
 
     # 10-minute records at 0, 600, 1200 s: every 20 min keeps 0 and 1200.
@@ -1208,7 +1208,7 @@ def verify_time_every(tmp, out, pipeline_main):
     cfg.write_text(
         (tmp / "config.yaml").read_text()
         .replace("bounds:\n  zmax: 10", "bounds:\n  zmax: 10\n"
-                 "  time_every: 20")
+                 "  time_every: 20min")
         .replace("file_to: test_voxel.nc", "file_to: test_voxel_every.nc"))
     rc = pipeline_main(["-c", str(cfg), "--stages", "voxel", "--overwrite"])
     check(rc == 0, "time.every: the voxel stage runs with it", failures)
@@ -1223,7 +1223,8 @@ def verify_time_every(tmp, out, pipeline_main):
     cfg2 = tmp / "config_every2.yaml"
     cfg2.write_text(
         cfg.read_text()
-        .replace("  time_every: 20", "  time_every: 20\n  time_from: 600")
+        .replace("  time_every: 20min",
+                 "  time_every: 20min\n  time_from: 600")
         .replace("test_voxel_every.nc", "test_voxel_every2.nc"))
     rc = pipeline_main(["-c", str(cfg2), "--stages", "voxel", "--overwrite"])
     if rc == 0:

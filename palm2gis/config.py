@@ -112,8 +112,8 @@ DEFAULTS = {
         # ignored.
         "time_from": None,
         "time_to": None,
-        # Keep only every n minutes inside the window: a bare number is
-        # minutes, a string may carry a unit ("30min", "1h"). Counted from
+        # Keep only every n minutes inside the window, WITH a unit:
+        # "30min", "1h", "600s" (a bare number is refused). Counted from
         # time_from (or origin_time), so files of different output
         # interval keep the same moments. null = every record.
         "time_every": None,

@@ -202,7 +202,7 @@ A stage runs when its section is present; `enabled: false` switches it off witho
 [voxel]    19 record(s), 107..125 of 144, selected (2023-08-24 13:00:00 .. 2023-08-24 16:00:00).
 ```
 
-**Every n minutes.** `time.every: 30` keeps only the records 30 minutes apart inside the window; a bare number is minutes, and `'1h'` or `'600s'` work too. The spacing is counted from `time.from` (from `origin_time` when `from` is unset), not from each file's first record, so the 10-minute 3D file and the hourly surface file keep the same moments. Use a multiple of each file's own output interval: a finer spacing keeps every record, and one that is not a multiple keeps only the records that land on it, each with a warning. The run reports how many were kept:
+**Every n minutes.** `time.every: 30min` keeps only the records 30 minutes apart inside the window. The unit is required (`30min`, `1h`, `600s`): a bare `30` is refused, since it could mean seconds as easily as minutes. The spacing is counted from `time.from` (from `origin_time` when `from` is unset), not from each file's first record, so the 10-minute 3D file and the hourly surface file keep the same moments. Use a multiple of each file's own output interval: a finer spacing keeps every record, and one that is not a multiple keeps only the records that land on it, each with a warning. The run reports how many were kept:
 
 ```
 [voxel] time.every = 30 min: 13 of 37 records kept.
