@@ -145,48 +145,54 @@ All layers share the CRS from `project.output_crs`, or `input.crs` (default `EPS
 
 ## Configuration
 
-A config says what to read once (`input`), which part of the run to convert (`region`), and lists every output as its own block with a `file:` line. A filename produces that output; `null` or a missing block skips it, so nothing is written that the config does not name. Settings you leave out take their defaults, and an unknown or misspelt setting stops the run with a suggestion instead of being silently ignored. `template.yaml` lists every setting; `config/example_minimal.yaml` shows how short a real config can be:
+A config says what to read once (`input`), which part of the run to convert (`region`), and lists every output as its own block with a `file:` line. A filename produces that output; `null` or a missing block skips it, so nothing is written that the config does not name. Settings you leave out take their defaults, and an unknown or misspelt setting stops the run with a suggestion instead of being silently ignored. `template.yaml` lists every setting; `config/example_minimal.yaml` shows how short a real config can be, with the sections almost every project uses:
 
 ```yaml
 project:
-    name: my_project
+    name: my_project                      # {name} in the filenames below
     root: /storage/data/palm/my_project   # base for the input paths
-    output_dir: ./gis
+    output_dir: ./gis                     # relative to root
 
 input:
     static_driver: INPUT/my_project_static_N02
     p3d:           INPUT/my_project_p3d_N02
-    data_3d:       OUTPUT/DATA_3D_NETCDF_N02
-    surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02
+    data_3d:       OUTPUT/DATA_3D_NETCDF_N02       # voxel and wind
+    surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02  # surfaces
 
 region:
     x: [100, 300]                         # metres, local PALM coordinates
-    y: [100, 300]
+    y: [100, 300]                         # null = whole domain
     height_above_surface: 20              # above terrain and rooftops
 
-time:
-    from: '2023-08-24 13:00'
-    to:   '2023-08-24 16:00'
+time:                                     # UTC unless a zone is named
+    from: '2023-08-24 13:00'              # or '2023-08-24 15:00 Europe/Prague'
+    to:   '2023-08-24 16:00'              # both ends inclusive; null = all
+    every: 30min                          # null = every record
 
-voxel:
+voxel:                                    # ArcGIS Pro voxel layer
     variables: [u, v, w, theta, ta]
     netcdf:
-        file: '{name}_voxel.nc'           # {name} = project.name
+        file: '{name}_voxel.nc'
 
-surfaces:
+surfaces:                                 # ground, roofs and walls
     variables: [theta_surface, t_surface]
     all_elements_gpkg:
-        file: '{name}_surfaces.gpkg'
+        file: '{name}_surfaces.gpkg'      # QGIS
     all_elements_fgdb:
-        file: null                        # skipped
+        file: '{name}_surfaces.gdb'       # ArcGIS Pro
+    all_elements_multipatch:
+        file: null                        # web ArcGIS; null = skipped
 
 wind:
     netcdf:
         file: '{name}_wind.nc'            # every height on z
-        #heights: [200.0, 210.0]          # m a.s.l.; default: voxel levels
-        #height_step: 5                   # or: every 5 m in the voxel range
+        #height_step: 5                   # or: every 5 m a.s.l.
     gpkg:
-        file: '{name}_wind.gpkg'          # 3D arrows at the same heights
+        file: null                        # 3D arrows; '{name}_wind.gpkg'
+
+canopy:                                   # leaf area density (static driver)
+    lad_netcdf:
+        file: '{name}_lad_3d.nc'
 ```
 
 A stage runs when its section is present; `enabled: false` switches it off without deleting its settings. Rarely needed settings (`nz`/`dz` without a p3d, `origin_z`, `surface_pressure`, `qgis_styles`, record-index time selection, ...) sit in an `advanced` block.

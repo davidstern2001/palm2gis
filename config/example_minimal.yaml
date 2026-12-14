@@ -1,37 +1,52 @@
 # ==============================================================
-# Minimal project config. Everything not shown takes its default;
-# template.yaml lists every setting.
+# Minimal project config: the sections almost every project uses.
+# Everything not shown takes its default; template.yaml lists every
+# setting. Copy to config/<project>.yaml and run:
+#   python run_palm2gis.py -c config/<project>.yaml
 # ==============================================================
 
 project:
-    name: example_minimal
-    root: /storage/data/palm/example
-    output_dir: ./gis
+    name: my_project                      # {name} in the filenames below
+    root: /storage/data/palm/my_project   # base for the input paths
+    output_dir: ./gis                     # relative to root
 
 input:
-    static_driver: INPUT/example_static_N02
-    p3d:           INPUT/example_p3d_N02   # or: advanced.grid.nz + .dz
-    data_3d:       OUTPUT/DATA_3D_NETCDF_N02
-    surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02
+    static_driver: INPUT/my_project_static_N02
+    p3d:           INPUT/my_project_p3d_N02
+    data_3d:       OUTPUT/DATA_3D_NETCDF_N02       # voxel and wind
+    surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02  # surfaces
 
-voxel:
-    variables: [u, v, w, theta]
+region:
+    x: [100, 300]                         # metres, local PALM coordinates
+    y: [100, 300]                         # null = whole domain
+    height_above_surface: 20              # above terrain and rooftops
+
+time:                                     # UTC unless a zone is named
+    from: '2023-08-24 13:00'              # or '2023-08-24 15:00 Europe/Prague'
+    to:   '2023-08-24 16:00'              # both ends inclusive; null = all
+    every: 30min                          # null = every record
+
+voxel:                                    # ArcGIS Pro voxel layer
+    variables: [u, v, w, theta, ta]
     netcdf:
-        file: example_voxel.nc
+        file: '{name}_voxel.nc'
 
-surfaces:
-    variables: [theta_surface]
+surfaces:                                 # ground, roofs and walls
+    variables: [theta_surface, t_surface]
     all_elements_gpkg:
-        file: example_surfaces.gpkg
+        file: '{name}_surfaces.gpkg'      # QGIS
+    all_elements_fgdb:
+        file: '{name}_surfaces.gdb'       # ArcGIS Pro
+    all_elements_multipatch:
+        file: null                        # web ArcGIS; null = skipped
 
 wind:
-    # Gridded wind for ArcGIS's flow renderer - one netCDF per absolute
-    # height, by default every level of the voxel's range, all in the
-    # folder example_wind/:
     netcdf:
-        file: example_wind.nc
-        every_nth_column: 4
+        file: '{name}_wind.nc'            # every height on z
+        #height_step: 5                   # or: every 5 m a.s.l.
+    gpkg:
+        file: null                        # 3D arrows; '{name}_wind.gpkg'
 
-# The rest takes its default: CRS from the static driver, region and time
-# = no cut, units = degrees C for air and surface temperatures and K for
-# potential temperatures, canopy off (no section).
+canopy:                                   # leaf area density (static driver)
+    lad_netcdf:
+        file: '{name}_lad_3d.nc'

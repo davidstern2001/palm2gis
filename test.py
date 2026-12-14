@@ -1179,6 +1179,29 @@ def _verify_missing_zu_axis(tmp):
     return failures
 
 
+def verify_shipped_configs():
+    """template.yaml and config/example_minimal.yaml must load under the
+    current schema, and the README must show the example as it is."""
+    import yaml
+    from palm2gis.layout import translate
+
+    failures = []
+    here = Path(__file__).resolve().parent
+    for rel in ("template.yaml", "config/example_minimal.yaml"):
+        try:
+            translate(yaml.safe_load((here / rel).read_text()))
+            msg = ""
+        except Exception as exc:
+            msg = " ({}: {})".format(type(exc).__name__, exc)
+        check(msg == "", "configs: {} loads{}".format(rel, msg), failures)
+    ex = (here / "config/example_minimal.yaml").read_text()
+    body = ex[ex.index("project:"):].strip()
+    check(body in (here / "README.md").read_text(),
+          "configs: the README shows example_minimal.yaml unchanged",
+          failures)
+    return failures
+
+
 def verify_time_zones(tmp, out, pipeline_main):
     """time.from / time.to are UTC unless they name a zone, and the
     origin_time offset is honoured rather than dropped."""
@@ -2415,6 +2438,7 @@ def main():
         failures += verify_fill_times(tmp, pipeline_main)
         failures += verify_time_every(tmp, tmp / "out", pipeline_main)
         failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
+        failures += verify_shipped_configs()
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()
