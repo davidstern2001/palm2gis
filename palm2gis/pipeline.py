@@ -160,8 +160,7 @@ def _output_dir_problem(out):
                if isinstance(exc, PermissionError)
                else exc.strerror or str(exc))
         return ("project.output_dir {} cannot be created: {}. Check the "
-                "path in the config (~ is your home directory; ~name is "
-                "user name's home).".format(out, why))
+                "path in the config.".format(out, why))
     if not os.access(out, os.W_OK | os.X_OK):
         return ("project.output_dir {} exists but you cannot write to it. "
                 "Check the path in the config.".format(out))
