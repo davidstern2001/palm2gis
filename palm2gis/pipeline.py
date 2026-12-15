@@ -20,6 +20,7 @@ shared by all stages.
 
 import argparse
 import sys
+import os
 import time
 from pathlib import Path
 
@@ -138,6 +139,35 @@ def _preflight(cfg, stages):
 # ------------------------------
 # 3. CLI ENTRY
 # ------------------------------
+def _output_dir_problem(out):
+    """A readable message when project.output_dir cannot be created or
+    written to, else None. Checked before anything else touches it: the
+    log file used to fail there with a bare PermissionError traceback."""
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # The deepest existing parent is the folder the user lacks rights
+        # to (or the one in the way).
+        have = out.parent
+        while have != have.parent:
+            try:
+                if have.exists():
+                    break
+            except OSError:
+                pass
+            have = have.parent
+        why = ("no permission to create folders in {}".format(have)
+               if isinstance(exc, PermissionError)
+               else exc.strerror or str(exc))
+        return ("project.output_dir {} cannot be created: {}. Check the "
+                "path in the config (~ is your home directory; ~name is "
+                "user name's home).".format(out, why))
+    if not os.access(out, os.W_OK | os.X_OK):
+        return ("project.output_dir {} exists but you cannot write to it. "
+                "Check the path in the config.".format(out))
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="palm2gis",
                                  description="PALM outputs -> ArcGIS Pro / "
@@ -190,6 +220,10 @@ def main(argv=None):
     # The output dir is only known once the config is read, so the default
     # log file is attached here. Re-initialising clears the handlers, hence
     # the version line is re-emitted into the freshly opened file.
+    problem = _output_dir_problem(cfg.output_dir)
+    if problem:
+        log.error(problem)
+        return 1
     if args.log_file is None:
         setup_logging(verbosity, args.log_datetime,
                       cfg.output_dir / "palm2gis.log")

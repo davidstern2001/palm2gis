@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.43.1
+
+- An `output_dir` that cannot be created or written to stops with one
+  readable line naming the folder you lack rights to, instead of a
+  `PermissionError` traceback from opening the log file.
+
 ## 0.43.0
 
 **`t_surface` on its own** *(new behaviour)*

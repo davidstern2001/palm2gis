@@ -1463,6 +1463,12 @@ def verify_output_dir_paths(tmp):
             msg = str(exc)
         check(what in msg, "paths: output_dir {!r} refused ({})"
               .format(bad, msg or "accepted"), failures)
+    from palm2gis.pipeline import _output_dir_problem
+    (d / "a_file").write_text("")
+    msg = _output_dir_problem(d / "a_file" / "gis") or ""
+    check("cannot be created" in msg and _output_dir_problem(d / "gis")
+          is None, "paths: an output_dir that cannot be made is a readable "
+          "error ({})".format(msg), failures)
     return failures
 
 
