@@ -49,6 +49,7 @@ SCHEMA = {
              # Removed in 0.29.0, ignored with a note:
              "heights_above_surface": None},
     "canopy": {"enabled": None, "lad_netcdf": _OUT_FILE},
+    "static": {"enabled": None, "multipatch": _OUT_FILE},
     "advanced": {
         # Subsections (0.25 onwards).
         "units": {"temperature": None, "potential_temperature": None,
@@ -195,7 +196,7 @@ def _number(val, where, minimum=None, integer=False):
 # AFTER the other surface layers have been written.
 _EXTENSIONS = {"netcdf": ".nc", "lad_netcdf": ".nc", "gpkg": ".gpkg",
                "all_elements_gpkg": ".gpkg", "all_elements_fgdb": ".gdb",
-               "all_elements_multipatch": ".shp"}
+               "all_elements_multipatch": ".shp", "multipatch": ".shp"}
 
 
 def _set(out, section, key, value):
@@ -585,6 +586,18 @@ def translate(user):
         out["canopy"] = {"enabled": False}
         if cn_on:
             notes.append("canopy: no lad_netcdf.file set - stage skipped.")
+
+    # -- static --------------------------------------------------------------
+    stc = user.get("static")
+    st_on = _enabled(stc, "static")
+    st_file = _file((stc or {}).get("multipatch"), name, "static.multipatch")
+    if st_on and st_file:
+        out["static"] = {"enabled": True, "prefix": prefix,
+                         "multipatch_to": st_file}
+    else:
+        out["static"] = {"enabled": False}
+        if st_on:
+            notes.append("static: no multipatch.file set - stage skipped.")
 
     return out, notes
 

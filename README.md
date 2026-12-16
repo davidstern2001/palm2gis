@@ -2,7 +2,7 @@
 
 **PALM outputs → ArcGIS Pro / QGIS layers** — companion to `palm_preproc` and `palm_postproc`.
 
-From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georeferenced GIS layers: a CF-compliant NetCDF that ArcGIS Pro opens directly as a 3D Voxel Layer (destaggered velocities and scalars, terrain as NoData), surface temperatures on every ground, roof and wall element as time-enabled 3D polygons, gridded wind at absolute heights for ArcGIS Pro's flow renderer, and the plant canopy's leaf area density as a voxel NetCDF. Every layer is written in absolute projected coordinates taken from the static driver's `origin_x`/`origin_y`, so it lands in the right place on the map with no manual shifting. It began as an adaptation of `paraview_vis`, a PALM visualisation script by [Martin Bureš](https://www.cs.cas.cz/staff/buresm/en) (Institute of Computer Science, Czech Academy of Sciences), and keeps its configuration concepts (domain, subdomain cut, timestep window) while targeting GIS software rather than ParaView. See [Origins and attribution](#origins-and-attribution).
+From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georeferenced GIS layers: a CF-compliant NetCDF that ArcGIS Pro opens directly as a 3D Voxel Layer (destaggered velocities and scalars, terrain as NoData), surface temperatures on every ground, roof and wall element as time-enabled 3D polygons, gridded wind at absolute heights for ArcGIS Pro's flow renderer, the plant canopy's leaf area density as a voxel NetCDF, and the static driver itself as grid boxes (ground, buildings and tree crowns, each box with its land-cover attributes). Every layer is written in absolute projected coordinates taken from the static driver's `origin_x`/`origin_y`, so it lands in the right place on the map with no manual shifting. It began as an adaptation of `paraview_vis`, a PALM visualisation script by [Martin Bureš](https://www.cs.cas.cz/staff/buresm/en) (Institute of Computer Science, Czech Academy of Sciences), and keeps its configuration concepts (domain, subdomain cut, timestep window) while targeting GIS software rather than ParaView. See [Origins and attribution](#origins-and-attribution).
 
 > **Status.** Two recent parts are not yet checked in ArcGIS on real data: the wind netCDF's NoData handling in the flow renderer (0.28.1) and publishing `surfaces.all_elements_multipatch` as a web scene layer (0.32). Please report problems at [GitHub Issues](https://github.com/davidstern2001/palm2gis/issues), with the version from the first line of `palm2gis.log`.
 
@@ -10,7 +10,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ## Table of contents
 
-- [How it works (the four stages)](#how-it-works-the-four-stages)
+- [How it works (the five stages)](#how-it-works-the-five-stages)
 - [Installing and running](#installing-and-running)
 - [Files you get back, and how to load them](#files-you-get-back-and-how-to-load-them)
 - [Configuration](#configuration)
@@ -18,6 +18,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
   - [voxel — the 3D volume in ArcGIS Pro](#voxel--the-3d-volume-in-arcgis-pro)
   - [surfaces — roofs, ground, and walls](#surfaces--roofs-ground-and-walls)
   - [wind — gridded at absolute heights](#wind--gridded-at-absolute-heights)
+  - [static — the static driver, grid box by grid box](#static--the-static-driver-grid-box-by-grid-box)
 - [Command-line reference](#command-line-reference)
 - [Things worth knowing](#things-worth-knowing)
 - [Origins and attribution](#origins-and-attribution)
@@ -25,7 +26,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ---
 
-## How it works (the four stages)
+## How it works (the five stages)
 
 Every run first reads the **static driver** (and optionally the `_p3d` namelist for `nz`/`dz`): it provides the grid geometry, the terrain + building elevation, the domain origin and `origin_time`, and converts the metre-based `region` section into grid index ranges shared by all stages. Then the enabled stages run in order:
 
@@ -35,6 +36,7 @@ Every run first reads the **static driver** (and optionally the `_p3d` namelist 
 | 2 | `surfaces` | Every ground, roof and wall element as a time-enabled 3D quad, every face's normal pointing out of the building: GeoPackage (PolygonZ, mainly QGIS) and File Geodatabase (MultiPatch, local ArcGIS Pro); MultiPatch shapefile (web ArcGIS) |
 | 3 | `wind` | Gridded netCDF at absolute heights with `u`, `v`, `w`, `speed`, `dir_met` per timestep, for ArcGIS's flow / vector-field renderers — one file with every height on its z axis (or one file per height); optionally 3D wind arrows in a GeoPackage at the same heights |
 | 4 | `canopy` | Plant canopy from the static driver: the LAD volume lifted onto absolute heights, as a voxel NetCDF |
+| 5 | `static` | The static driver as grid boxes, in one MultiPatch shapefile: a column per ground and building cell with its surface type, fractions and parameters, and the tree crowns built from the cells with leaf area density, each crown numbered as a tree |
 
 Each stage is enabled/disabled in its own config section; the order (and the default for `--stages`) is the `stages:` list.
 
@@ -114,6 +116,7 @@ Everything is written under `project.output_dir`, with the filename given in eac
 | `surfaces.all_elements_fgdb` (`.gdb`) | surfaces | **For local ArcGIS Pro.** File Geodatabase, feature classes `surfaces` and `walls`, the same elements as MultiPatch (ArcGIS's 3D geometry), one row per element per timestep. What ArcGIS opens natively, with real datetimes, full-length field names and NULLs — nothing is lost relative to the GeoPackage, and the time slider works on `time` |
 | `surfaces.all_elements_multipatch` (`.shp`) | surfaces | **For web ArcGIS.** The same elements as ESRI MultiPatch — what a 3D object scene layer is published from (ArcGIS Pro: Share → Web Layer, or Create 3D Object Scene Layer Content). One feature per element instead of one per element per timestep; each variable and record is its own field. See below |
 | `wind.netcdf` | wind | **One file, every height on its z axis** (m a.s.l.): every level of the voxel's range by default, or those in `wind.netcdf.heights`, `(time, z, y, x)` with `u`, `v`, `w`, `speed`, `dir_met`, for ArcGIS's **flow / vector-field** renderers. Pick the height with the layer's z slider in ArcGIS Pro, or its `multidimensionalDefinition` in the ArcGIS Maps SDK. `per_height: true` writes one file per height instead, in a folder named after the file. A height between two PALM levels is interpolated linearly; cells where either level is inside terrain or a building are NoData. See the recipe below |
+| `static.multipatch` (`.shp`) | static | **The static driver in ArcGIS Pro.** Every grid box as ESRI MultiPatch: ground and building columns at PALM's stepped heights and the outer faces of every tree crown, each feature with the attributes of its cell (`kind` = `ground`, `building` or `crown`). `<name>_fields.csv` beside it describes every field. Add it to a Local Scene; see below |
 | `wind.gpkg` | wind | **3D wind arrows**, layer `wind`: LineStringZ from each grid column along (u, v, w) at the same absolute heights as `wind.netcdf`, with `time`, `z`, `u`, `v`, `w`, `speed_3d`. Readable in a 3D scene (QGIS 3D view, ArcGIS Pro local scene); the time slider steps through the records. See below |
 
 Because the style is stored inside each GeoPackage, those files contain a second, non-spatial `layer_styles` table. QGIS hides it automatically, but when reading a GeoPackage in your own scripts, name the layer explicitly — `gpd.read_file(path, layer="surfaces")` — or GeoPandas/pyogrio warns about the ambiguity. Set `advanced.qgis.styles: false` if you would rather have single-layer files.
@@ -233,7 +236,7 @@ palm2gis reads three different PALM files, each named once in `input`:
 
 | setting | PALM file | used by | typical name |
 | --- | --- | --- | --- |
-| `input.static_driver` | static driver (model input) | all stages; `canopy` reads LAD from it | `*_static*` |
+| `input.static_driver` | static driver (model input) | all stages; `canopy` reads LAD from it, `static` draws it | `*_static*` |
 | `input.p3d` | `_p3d` namelist (model input) | grid, output intervals, `surface_pressure`, `pt_surface` | `*_p3d*` |
 | `input.dynamic_driver` | dynamic driver (model input, optional) | root-domain `surface_pressure`; found automatically next to the p3d | `*_dynamic` |
 | `input.data_3d` | 3D output | `voxel`, `wind` | `DATA_3D_NETCDF*` |
@@ -287,6 +290,25 @@ The two names are different quantities, and only one of them is an air temperatu
 **Gridded netCDF (`wind.netcdf`).** At **absolute heights** — metres above sea level, the same z as the voxel file, not heights above the ground. By default the heights are the voxel's own levels: every PALM level from the bottom of the cut up to `region.height_above_surface` above the highest surface (the voxel's k = 0 rule included), so each height lies exactly on one voxel z. `wind.netcdf.heights` lists specific heights instead. `wind.netcdf.height_step: n` keeps the voxel's range but writes only every multiple of *n* metres above sea level inside it (185, 190, 195 … for `n = 5`), each interpolated between the two PALM levels around it — at dz = 1 m and a 40 m range that is 8 heights instead of 40, so the file shrinks by the same factor; the 3D arrows use the same heights. A step with no multiple inside the range stops the run with a message; `heights` and `height_step` cannot both be set. By default it is **one file** `(time, z, y, x)` with every height on `z` (ascending), all selected records on the time axis, and `u`, `v`, `w`, `speed` (horizontal) and `dir_met`; a single layer then carries every height and the viewer picks one. A listed height that falls between two PALM levels is interpolated linearly between them, so the file holds the wind at exactly that height; a cell is NoData where either of the two levels is inside terrain or a building. A height outside the file's levels is skipped with a warning. For tools without a height selector, `wind.netcdf.per_height: true` writes one file per height instead (`z` of length 1), all in one folder named after `file` without its extension — `{name}_wind.nc` writes `{name}_wind/{name}_wind_z<height>m.nc`. A `{z}` in `file` also selects that layout and places the height in the name yourself (`{name}_wind_{z}m.nc` → `{name}_wind/{name}_wind_200m.nc`).
 
 **3D arrows (`wind.gpkg`).** One arrow per grid column (`every_nth_column` thins them), height and record, at the same absolute heights as the netCDF — `wind.netcdf.heights`, or every voxel level, also when `wind.netcdf.file` is null. Each arrow starts at the cell centre at that height and points along (u, v, w), `arrow_length_per_ms` metres per m/s (default 2). Columns inside terrain or a building at that height get no arrow. Fields: `time`, `z` (m a.s.l.), `u`, `v`, `w` and `speed_3d` = √(u² + v² + w²). The arrow is built in PALM's grid and transformed exactly into `project.output_crs`, so it keeps its metre length; `u` and `v` are turned to that CRS's east and north. At full resolution the layer has columns × heights × records arrows (a 1 m grid gives one per square metre per height per record) and the run warns above two million — raise `every_nth_column` for overviews. `wind.heights_above_surface` (the heights above the ground of the pre-0.29 layer) and `gpkg.arrows_3d` / `gpkg.tilt_with_w` are ignored with a note.
+
+### static — the static driver, grid box by grid box
+
+```yaml
+static:
+    multipatch:
+        file: '{name}_static.shp'
+```
+
+One MultiPatch shapefile with a feature per grid box, so the land cover, the buildings and the trees PALM was given can be checked in a 3D scene cell by cell. `region.x` / `region.y` cut it like every other layer; `region.height_above_surface` does not apply, so tree tops are never cut off.
+
+- **Ground** (`kind` = `ground`): one column per grid cell. Its top is PALM's stepped terrain, `zt` rounded to whole `dz`; `zt` itself (not rounded) is a field. A column draws its sides only where the neighbouring column is lower, down to that neighbour, so the layer is one closed surface without hidden faces. At the edge of the cut the sides reach a plinth one `dz` below the lowest terrain.
+- **Buildings** (`kind` = `building`): one column per building cell, up to `zt + buildings_2d` rounded to whole `dz`, with `bld_id`, `bld_type` and `height` (`buildings_2d`).
+- **Crowns** (`kind` = `crown`): every cell with `lad > 0` that borders a cell without leaves, with only those outer faces, so each crown reads as one solid. `lad` is stored on `zlad`, height above the terrain; a cell at `zlad` = h spans h ± dz/2 above the stepped terrain, which is where PALM puts it. Each feature carries `lad` and `bad`. Cells that share a face are one tree, numbered south to north (`tree_id`), and every crown cell carries its tree's `tree_h` and `crown_base` (above the terrain), `crown_wx` / `crown_wy` (width west-east / south-north), `leaf_area` (Σ lad × cell volume) and `lad_max`. Crowns that touch become one tree: the static driver stores no tree objects.
+- **No trunks.** The static driver holds none: PALM-GeM writes `bad` (branch area density) only into crown cells, as a share of the leaves, so the crowns float above the ground, exactly as PALM sees them.
+
+**Fields on ground and building boxes.** `surface` (`vegetation`, `pavement`, `water` or `building`; with `surface_fraction`, the largest fraction), `type` and `type_name` (the PALM type of that surface, e.g. `3` / `short grass`), the raw type codes that are present (`veg_type`, `pav_type`, `wat_type`, `soil_type` with `soil_name`, `bld_type`, `bld_id`), `frac_veg` / `frac_pav` / `frac_wat`, any other numeric 2D variable of the driver (e.g. `albedo_type`), and the parameter arrays: one field per **filled** index of `vegetation_pars`, `pavement_pars`, `water_pars`, `albedo_pars` and `soil_pars`, named `veg_p04`, `pav_p03`, `alb_p00`, … These hold the land-cover attributes PALM-GeM wrote from `surface_params.csv` (roughness lengths, emissivity, albedo); `<name>_fields.csv` names the indices PALM-GeM fills by default. `building_pars` is left out: its 150 values do not fit a shapefile's 255 fields. Ground and building boxes also carry `tree_above`, the tree whose crown is over the cell. Every box has `i`, `j` (indices in the static driver), `x`, `y` (cell centre in the output CRS), `z_bot` and `z_top` (m a.s.l.). NoData is −9999: a shapefile has no NULL.
+
+**Size.** Every column is a feature: a 1000 × 1000 domain gives a million features, about 300 MB of `.shp` and roughly 0.5–1 GB of `.dbf` with the parameter fields. A 400 × 400 test domain with 77 000 leaf cells took about 7 s. A shapefile stops at 2 GB, so the run stops with a message before that; narrow `region` for a larger domain.
 
 ---
 

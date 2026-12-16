@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.44.0
+
+**`static`: the static driver as grid boxes** *(new stage)*
+
+- `static.multipatch.file: '{name}_static.shp'` writes the static driver
+  itself as one MultiPatch shapefile for ArcGIS Pro: a column per ground
+  and building cell at PALM's stepped heights, and the outer faces of
+  every tree crown built from `lad`.
+- Every feature carries its cell's attributes: `kind` (`ground`,
+  `building`, `crown`), `surface` with its PALM type code and name, the
+  raw type codes, surface fractions, soil type, other 2D variables, and
+  one field per filled index of the `*_pars` arrays (the land-cover
+  parameters PALM-GeM writes from `surface_params.csv`).
+  `<name>_static_fields.csv` describes every field.
+- Crown cells carry `lad` and `bad`; cells that share a face are
+  numbered as one tree, with its height, crown base, crown width and
+  leaf area on each of its cells. Ground and building boxes name the
+  tree over them (`tree_above`).
+- No trunks: the static driver holds none (`bad` lies only in crown
+  cells), so the crowns float as PALM sees them.
+
 ## 0.43.1
 
 - An `output_dir` that cannot be created or written to stops with one

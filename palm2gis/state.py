@@ -44,6 +44,7 @@ _STAGE_KEYS = {
     "wind":     ("domain", "bounds", "crs", "qgis_styles", "qgis_styles_3d",
                  "wind"),
     "canopy":   ("domain", "bounds", "crs", "canopy"),
+    "static":   ("domain", "bounds", "crs", "csv_format", "static"),
 }
 
 
@@ -110,6 +111,7 @@ SECTION_NAMES = {
     "pt_surface": "basic state (pt_surface)",
     "qgis_styles": "advanced QGIS styles",
     "qgis_styles_3d": "advanced QGIS styles",
+    "csv_format": "advanced.csv_format",
 }
 
 

@@ -2331,6 +2331,232 @@ advanced:
 
 
 # ------------------------------
+# 6b. STATIC DRIVER GRID BOXES
+# ------------------------------
+def _shp_multipatch_parts(path):
+    """Every ring of every MultiPatch record, read from the .shp bytes:
+    [[ring, ...] per record]."""
+    import struct
+    import numpy as np
+    b = open(path, "rb").read()
+    off, out = 100, []
+    while off < len(b):
+        _num, clen = struct.unpack(">ii", b[off:off + 8])
+        rec = b[off + 8:off + 8 + 2 * clen]
+        off += 8 + 2 * clen
+        nparts, npts = struct.unpack("<ii", rec[36:44])
+        p = 44
+        parts = list(struct.unpack(f"<{nparts}i", rec[p:p + 4 * nparts]))
+        p += 8 * nparts
+        xy = np.frombuffer(rec[p:p + 16 * npts], "<f8").reshape(npts, 2)
+        p += 16 * npts + 16
+        z = np.frombuffer(rec[p:p + 8 * npts], "<f8")
+        pts = np.column_stack([xy, z])
+        ends = parts[1:] + [npts]
+        out.append([pts[a:e] for a, e in zip(parts, ends)])
+    return out
+
+
+def verify_static(tmp, pipeline_main):
+    """The static stage: every grid box of a PALM-GeM-like static driver
+    as MultiPatch, with surface attributes and crowns from lad."""
+    import numpy as np
+    import pyogrio
+    from netCDF4 import Dataset
+    failures = []
+    d = tmp / "static_case"
+    d.mkdir(exist_ok=True)
+    nx, ny, dx, oz = 12, 10, 1.0, 230.0
+    x = np.arange(nx) * dx + dx / 2
+    y = np.arange(ny) * dx + dx / 2
+    zt = np.tile(0.3 * np.arange(nx), (ny, 1))          # 0 .. 3.3 m
+    bld = np.zeros((ny, nx)); bld[1:4, 8:11] = 6.0
+    isb = bld > 0
+    veg = np.full((ny, nx), 3.0); pav = np.full((ny, nx), np.nan)
+    wat = np.full((ny, nx), np.nan)
+    veg[5, :] = np.nan; pav[5, :] = 2                    # a road row
+    pav[6, 6] = 2                                        # mixed cell
+    veg[8:10, 0:2] = np.nan; wat[8:10, 0:2] = 4          # a pond
+    veg[isb] = np.nan
+    frac = np.zeros((3, ny, nx))
+    frac[0] = np.isfinite(veg); frac[1] = np.isfinite(pav)
+    frac[2] = np.isfinite(wat)
+    frac[:, 6, 6] = (0.3, 0.7, 0.0)
+    soil = np.where(np.isfinite(veg) | np.isfinite(pav), 3.0, np.nan)
+    vpars = np.full((12, ny, nx), np.nan)
+    vpars[4][np.isfinite(veg)] = 0.1
+    vpars[11][np.isfinite(veg)] = 0.95
+    apars = np.full((7, ny, nx), np.nan); apars[0][~isb] = 0.2
+    # zlad as PALM-GeM writes it: 0 at the surface, then cell centres
+    zlad = np.array([0.0, 0.5, 1.5, 2.5, 3.5, 4.5])
+    lad = np.zeros((6, ny, nx))
+    lad[2:5, 2:5, 2:5] = 0.8                            # tree A, 27 cells
+    lad[3, 3, 3] = 1.0                                   # its hidden core
+    lad[1:3, 7:9, 2:4] = 0.5                             # tree B, 8 cells
+    bad = 0.1 * lad
+
+    def put(nc, name, data, dims, dtype="f4", fill=-9999.0):
+        v = nc.createVariable(name, dtype, dims, fill_value=fill)
+        data = np.asarray(data, dtype="f8")
+        v[:] = np.ma.masked_invalid(np.where(np.isfinite(data), data,
+                                             np.nan)).astype(dtype)
+        return v
+
+    src = d / "case_static"
+    with Dataset(src, "w", format="NETCDF4") as nc:
+        nc.origin_x, nc.origin_y, nc.origin_z = ORIGIN_X, ORIGIN_Y, oz
+        nc.origin_time = ORIGIN_TIME
+        for n, size in (("x", nx), ("y", ny), ("zlad", 6),
+                        ("nsurface_fraction", 3), ("nvegetation_pars", 12),
+                        ("nalbedo_pars", 7)):
+            nc.createDimension(n, size)
+        nc.createVariable("x", "f4", ("x",))[:] = x
+        nc.createVariable("y", "f4", ("y",))[:] = y
+        nc.createVariable("zlad", "f4", ("zlad",))[:] = zlad
+        nc.createVariable("zt", "f4", ("y", "x"))[:] = zt
+        put(nc, "buildings_2d", np.where(isb, bld, np.nan), ("y", "x"))
+        put(nc, "building_id", np.where(isb, 7, np.nan), ("y", "x"), "i4",
+            -9999)
+        put(nc, "building_type", np.where(isb, 2, np.nan), ("y", "x"),
+            "i1", -127)
+        put(nc, "vegetation_type", veg, ("y", "x"), "i1", -127)
+        put(nc, "pavement_type", pav, ("y", "x"), "i1", -127)
+        put(nc, "water_type", wat, ("y", "x"), "i1", -127)
+        put(nc, "soil_type", soil, ("y", "x"), "i1", -127)
+        put(nc, "surface_fraction", frac, ("nsurface_fraction", "y", "x"))
+        put(nc, "vegetation_pars", vpars, ("nvegetation_pars", "y", "x"))
+        put(nc, "albedo_pars", apars, ("nalbedo_pars", "y", "x"))
+        put(nc, "lad", lad, ("zlad", "y", "x"))
+        put(nc, "bad", bad, ("zlad", "y", "x"))
+        put(nc, "lat", np.full((ny, nx), 50.1), ("y", "x"))
+
+    (d / "config.yaml").write_text(f"""\
+project:
+    name: case
+    output_dir: ./out
+input:
+    static_driver: case_static
+    crs: "{CRS}"
+advanced:
+    grid:
+        nz: 20
+        dz: 1.0
+static:
+    multipatch:
+        file: '{{name}}_static.shp'
+""")
+    rc = pipeline_main(["-c", str(d / "config.yaml")])
+    shp = d / "out" / "case_static.shp"
+    check(rc == 0 and shp.exists() and shp.with_suffix(".prj").exists()
+          and (d / "out" / "case_static_fields.csv").exists(),
+          "static: MultiPatch shapefile, .prj and field map written",
+          failures)
+    if rc != 0 or not shp.exists():
+        return failures
+    t = pyogrio.read_dataframe(shp, read_geometry=False)
+    kinds = t["kind"].value_counts().to_dict()
+    # tree A: 27 cells, the core hidden; tree B: 8 cells
+    check(kinds == {"ground": 111, "building": 9, "crown": 34},
+          f"static: one feature per column, crown cells with an open face "
+          f"only ({kinds})", failures)
+
+    def row(i, j, kind):
+        r = t[(t["i"] == i) & (t["j"] == j) & (t["kind"] == kind)]
+        return r.iloc[0] if len(r) else None
+
+    road, mixed, pond = row(0, 5, "ground"), row(6, 6, "ground"), \
+        row(0, 9, "ground")
+    grass, house = row(6, 0, "ground"), row(9, 2, "building")
+    check(road is not None and road["surface"] == "pavement"
+          and road["type_name"] == "asphalt" and road["pav_type"] == 2
+          and road["veg_type"] == -9999,
+          "static: road cell is pavement, asphalt", failures)
+    check(mixed is not None and mixed["surface"] == "pavement"
+          and abs(mixed["frac_pav"] - 0.7) < 1e-6,
+          "static: a mixed cell takes its largest surface_fraction",
+          failures)
+    check(pond is not None and pond["surface"] == "water"
+          and pond["type_name"] == "pond",
+          "static: pond cell is water, pond", failures)
+    check(grass is not None and grass["type_name"] == "short grass"
+          and grass["soil_name"] == "medium-fine"
+          and abs(grass["veg_p04"] - 0.1) < 1e-6
+          and abs(grass["veg_p11"] - 0.95) < 1e-6
+          and abs(grass["alb_p00"] - 0.2) < 1e-6
+          and "veg_p00" not in t.columns and "lat" not in t.columns,
+          "static: grass cell carries soil and the filled parameter "
+          "indices only", failures)
+    check(road is not None and road["veg_p04"] == -9999,
+          "static: parameters are NoData where the driver has none",
+          failures)
+    roof = np.round((zt[2, 9] + 6.0)) + oz
+    check(house is not None and house["bld_id"] == 7
+          and house["type_name"] == "residential, 1950-2000"
+          and abs(house["height"] - 6.0) < 1e-6
+          and abs(house["z_top"] - roof) < 1e-6,
+          "static: building column up to its rounded top, with id and "
+          "type", failures)
+    check(abs(grass["z_top"] - (np.round(zt[0, 6]) + oz)) < 1e-6
+          and abs(grass["zt"] - (zt[0, 6] + oz)) < 1e-4,
+          "static: ground top at PALM's stepped terrain, zt unrounded",
+          failures)
+
+    cr = t[t["kind"] == "crown"]
+    a = cr[cr["tree_id"] == 1]
+    b = cr[cr["tree_id"] == 2]
+    check(set(cr["tree_id"]) == {1, 2} and len(a) == 26 and len(b) == 8,
+          "static: touching crown cells numbered as two trees", failures)
+    check(len(a) and abs(a["leaf_area"].iloc[0] - (26 * 0.8 + 1.0)) < 1e-4
+          and abs(a["tree_h"].iloc[0] - 4.0) < 1e-6
+          and abs(a["crown_base"].iloc[0] - 1.0) < 1e-6
+          and a["crown_wx"].iloc[0] == 3 and abs(a["lad_max"].iloc[0]
+                                                 - 1.0) < 1e-6,
+          "static: tree height, crown base, width and leaf area", failures)
+    low = a[a["lev"] == 2].iloc[0] if len(a) else None
+    k_t = np.round(zt[int(low["j"]), int(low["i"])])
+    check(low is not None and abs(low["z_bot"] - (oz + k_t + 1.0)) < 1e-6
+          and abs(low["z_top"] - low["z_bot"] - 1.0) < 1e-6
+          and abs(low["bad"] - 0.08) < 1e-6,
+          "static: zlad level 2 (1.5 m) spans 1-2 m above the stepped "
+          "terrain, with its bad", failures)
+    under = row(3, 3, "ground")
+    check(under is not None and under["tree_above"] == 1
+          and row(0, 0, "ground")["tree_above"] == -9999,
+          "static: ground under a crown names the tree", failures)
+
+    # every face points out of its box
+    parts = _shp_multipatch_parts(shp)
+    inward = 0
+    for rings, (_, r) in zip(parts, t.iterrows()):
+        x0, y0 = r["x"], r["y"]
+        zc = (r["z_bot"] + r["z_top"]) / 2
+        for ring in rings:
+            c = ring[:-1].mean(axis=0) - (x0, y0, zc)
+            if np.dot(_newell(ring), c) <= 0:
+                inward += 1
+    check(len(parts) == len(t) and inward == 0,
+          f"static: {sum(map(len, parts))} faces, all wound outward "
+          f"({inward} inward)", failures)
+
+    # no face is shared by two boxes (no hidden faces)
+    keys = {}
+    for rings in parts:
+        for ring in rings:
+            k = tuple(sorted(map(tuple, np.round(ring[:-1], 6))))
+            keys[k] = keys.get(k, 0) + 1
+    check(max(keys.values()) == 1,
+          "static: no face drawn twice (columns and crowns meet without "
+          "hidden faces)", failures)
+
+    bad_ext = (d / "config.yaml").read_text().replace("_static.shp",
+                                                      "_static.gpkg")
+    (d / "bad.yaml").write_text(bad_ext)
+    check(pipeline_main(["-c", str(d / "bad.yaml"), "-n"]) != 0,
+          "static: multipatch.file must end in .shp", failures)
+    return failures
+
+
+# ------------------------------
 # 7. MAIN
 # ------------------------------
 # ------------------------------
@@ -2712,6 +2938,9 @@ def main():
         failures += verify_output_dir_paths(tmp)
         failures += verify_fgdb_guard(tmp, pipeline_main)
         failures += verify_multipatch_rows(tmp, tmp / "out", pipeline_main)
+
+        print("Verifying the static driver grid boxes ...")
+        failures += verify_static(tmp, pipeline_main)
 
         print("Verifying the regular time axis ...")
         failures += verify_time_regularity()

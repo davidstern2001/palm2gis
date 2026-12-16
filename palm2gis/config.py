@@ -17,7 +17,7 @@ log = get_logger()
 # ------------------------------
 # 1. STAGE REGISTRY
 # ------------------------------
-STAGES = ("voxel", "surfaces", "wind", "canopy")
+STAGES = ("voxel", "surfaces", "wind", "canopy", "static")
 
 # ------------------------------
 # 2. DEFAULTS
@@ -306,6 +306,16 @@ DEFAULTS = {
         # paraview_vis produced for ParaView. The stage's only output.
         "write_volume": True,
         "volume_to": None,         # null -> <prefix>lad_3d.nc
+    },
+    "static": {
+        "enabled": False,
+        # The static driver to draw - input.static_driver unless set.
+        "file_from": None,
+        "prefix": "palm_",
+        # Every grid box as MultiPatch: ground and building columns with
+        # their surface attributes, crown cells (lad > 0) as the outer
+        # faces of each crown. The stage's only output.
+        "multipatch_to": None,     # null -> <prefix>static.shp
     },
     "stages": list(STAGES),
 }

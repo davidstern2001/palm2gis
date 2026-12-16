@@ -226,6 +226,22 @@ canopy:
 
 
 # ---------------------------------------------------------------------
+# 8b. STATIC   the static driver itself, grid box by grid box
+# ---------------------------------------------------------------------
+# One MultiPatch shapefile (ArcGIS Pro, Local Scene): a column per ground
+# and building cell at PALM's stepped heights, with its surface type,
+# surface fractions, soil type and parameter arrays, and the tree crowns
+# from lad (outer faces only, each crown numbered as a tree). No trunks:
+# the static driver holds none. region.x / region.y apply,
+# height_above_surface does not. Field descriptions in
+# <name>_static_fields.csv beside it.
+static:
+    #enabled: true
+    multipatch:
+        file: '{name}_static.shp'
+
+
+# ---------------------------------------------------------------------
 # 9. ADVANCED   leave out unless you know you need it
 # ---------------------------------------------------------------------
 #advanced:

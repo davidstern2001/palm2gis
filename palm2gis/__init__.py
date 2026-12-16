@@ -1,9 +1,9 @@
 """palm2gis - PALM outputs -> ArcGIS Pro / QGIS layers.
 
 Stages:
-    voxel -> surfaces -> wind -> canopy
+    voxel -> surfaces -> wind -> canopy -> static
 
 See template.yaml and README.md for usage.
 """
 
-__version__ = "0.43.1"
+__version__ = "0.44.0"

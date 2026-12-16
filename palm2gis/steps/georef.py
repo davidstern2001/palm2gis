@@ -1230,7 +1230,7 @@ _CROSS_SECTION_DIMS = {"zu_xy", "zw_xy", "zu1_xy", "zu_xz", "zw_xz",
                        "zu_yz", "zw_yz"}
 
 STAGE_PRODUCT = {"voxel": "3d", "wind": "3d", "surfaces": "surface",
-                 "canopy": "static"}
+                 "canopy": "static", "static": "static"}
 
 
 def identify_product(nc):

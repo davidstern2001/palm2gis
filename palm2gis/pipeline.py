@@ -12,6 +12,8 @@ Stages:
     wind      DATA_3D_NETCDF* -> gridded NetCDF per absolute height,
               all heights in one folder
     canopy    static driver LAD -> voxel NetCDF on absolute heights
+    static    static driver -> every grid box (ground, buildings, tree
+              crowns) with its attributes, as a MultiPatch shapefile
 
 The static driver is read first in every run - it provides the grid, the
 georeferencing (origin_x/origin_y in crs.palm) and the bounds index ranges
@@ -33,6 +35,7 @@ from .steps.voxel import stage_voxel
 from .steps.surfaces import stage_surfaces
 from .steps.wind import stage_wind
 from .steps.canopy import stage_canopy
+from .steps.static import stage_static
 
 log = get_logger()
 
@@ -45,10 +48,12 @@ STAGE_LABELS = {
     "surfaces": "Converting the surface output",
     "wind": "Sampling wind vectors",
     "canopy": "Converting the plant canopy",
+    "static": "Drawing the static driver's grid boxes",
 }
 
 STAGE_FUNCS = {"voxel": stage_voxel, "surfaces": stage_surfaces,
-               "wind": stage_wind, "canopy": stage_canopy}
+               "wind": stage_wind, "canopy": stage_canopy,
+               "static": stage_static}
 
 
 # ------------------------------
@@ -90,6 +95,10 @@ def stage_outputs(cfg, stage):
             out.append(cfg.out_path(cn["volume_to"]
                                     or "{}lad_3d.nc".format(cn["prefix"])))
         return out
+    if stage == "static":
+        st = cfg["static"]
+        return [cfg.out_path(st["multipatch_to"]
+                             or "{}static.shp".format(st["prefix"]))]
     return []
 
 
@@ -289,11 +298,12 @@ def main(argv=None):
         # Record the config behind whatever that stage actually produced,
         # and stamp each file so it can be identified on its own later.
         from .provenance import stamp_file
-        # `canopy` reads the static driver when it has no file_from of its
-        # own, so the source is resolved only once it is known to exist.
+        # `canopy` and `static` read the static driver when they have no
+        # file_from of their own, so the source is resolved only once it is
+        # known to exist.
         src_cfg = (cfg[stage].get("file_from")
                    or (cfg["domain"]["static_driver"]
-                       if stage == "canopy" else None))
+                       if stage in ("canopy", "static") else None))
         for path in stage_outputs(cfg, stage):
             if Path(path).exists() and cfg.was_written(path):
                 cfg.note_written(path, stage)
