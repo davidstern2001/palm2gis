@@ -56,6 +56,7 @@ from ..descriptions import (long_name, write_gpkg_descriptions,
                             write_with_aliases)
 from ..log import debug, info, stopwatch, warning
 from .histogram import distribution, percentiles
+from .summary import _count
 
 PREFIX = "delta_"
 
@@ -496,9 +497,8 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
                      "suggested Min/Max {:.3g} .. {:.3g}", PREFIX, n,
                      total / cnt, lo, hi, getattr(ov, "units", ""), r0, r1)
     if only_one:
-        info("[compare] {}: {} cells of the first record are NoData in one "
-             "run only (terrain or a building that differs) - NoData in "
-             "the difference.", kind, only_one)
+        info("[compare] {}: {} cells NoData in one run only (a building "
+             "that differs).", kind, _count(only_one))
     info("[compare] wrote {}: {} variables x {} records in {}",
          cfg.disp(out_path), len(data), len(recs), sw)
 
@@ -624,12 +624,10 @@ def _diff_surfaces(cfg, sc_path, bs_path, gpkg_out, fgdb_out, names_run):
     matched = match >= 0
     n_new = int((~matched).sum())
     n_gone = len(gb) - len(set(match[matched].tolist()))
-    info("[compare] surfaces: {} of {} elements matched to the baseline{}{}",
+    info("[compare] surfaces: {} of {} elements matched{}{}",
          int(matched.sum()), len(ga),
-         "; {} only in this run (NULL differences, matched = 0)"
-         .format(n_new) if n_new else "",
-         "; {} baseline elements have no counterpart here".format(n_gone)
-         if n_gone else "")
+         "; {} new (matched = 0)".format(n_new) if n_new else "",
+         "; {} only in the baseline".format(n_gone) if n_gone else "")
 
     ids_a = ga["elem_id"].to_numpy()
     ids_b = gb["elem_id"].to_numpy()
@@ -790,10 +788,8 @@ def _diff_summary(cfg, sc_path, bs_path, csv_out, png_out, names_run):
                 "in the baseline (another time, height or quantity) - left "
                 "out.", skipped)
     if n_diff:
-        info("[compare] summary: {} quantities are averaged over a different "
-             "area in the two runs (the buildings differ; see the n "
-             "columns). The voxel and surface differences are cell by "
-             "cell.", len(n_diff))
+        info("[compare] summary: {} quantities averaged over a different "
+             "area (buildings differ; see the n columns).", len(n_diff))
         debug("[compare] summary: different area for {}", "; ".join(
             sorted("{} ({})".format(*k) for k in n_diff)))
 

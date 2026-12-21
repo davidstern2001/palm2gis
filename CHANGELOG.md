@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.46.1
+
+- `[summary] surfaces` is one short line: the main groups with compact
+  counts (`ground 214k, roofs 97k, walls 237k, terrain steps 12k`). The
+  walls per facing direction and the roofs + walls total are listed with
+  `-v`.
+- Shorter `[compare]` lines for cells that are NoData in one run only,
+  matched surface elements and the summary's differing areas.
+
 ## 0.46.0
 
 **New stage `bio`: thermal comfort as a 2D map** *(new feature)*

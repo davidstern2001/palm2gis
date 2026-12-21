@@ -434,6 +434,15 @@ def _summary_2d(cfg, grid, sm, table, outdoor):
 # ------------------------------
 # 5. SURFACE TEMPERATURE
 # ------------------------------
+def _count(n):
+    """A count for a log line: 950, 12k, 1.2M."""
+    if n < 10_000:
+        return str(n)
+    if n < 1_000_000:
+        return "{:.0f}k".format(n / 1e3)
+    return "{:.1f}M".format(n / 1e6)
+
+
 def _dilate(mask):
     """mask grown by one cell in all 8 directions."""
     p = np.pad(mask, 1)
@@ -485,9 +494,14 @@ def _summary_surfaces(cfg, grid, sm, table, bldg):
             ("terrain steps", sel & wall & ~near_bldg),
         ]
         groups = [(g, m) for g, m in groups if m.any()]
-        info("[summary] surfaces: {} from {}{}; {}.", name, var,
-             " (derived)" if derive else "",
-             ", ".join("{} {}".format(g, int(m.sum())) for g, m in groups))
+        # The main groups in the log; per facing direction with -v.
+        main = ("ground", "roofs", "walls", "terrain steps")
+        info("[summary] surfaces: {}{}; {}", name,
+             " derived from {}".format(var) if derive else "",
+             ", ".join("{} {}".format(g, _count(int(m.sum())))
+                       for g, m in groups if g in main))
+        debug("[summary] surface elements: {}", ", ".join(
+            "{} {}".format(g, int(m.sum())) for g, m in groups))
         unit = "°C" if cfg["celsius"] else "K"
         src_units = getattr(nc.variables[var], "units", None)
         for it in its:
