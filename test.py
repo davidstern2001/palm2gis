@@ -1825,6 +1825,14 @@ compare:
     check("compare.voxel_to differences the voxel output" in msg,
           "compare: a config without the product it compares is refused",
           failures)
+    from palm2gis.steps.compare import baseline_path
+    elsewhere = tmp / "config_cmp_root.yaml"
+    elsewhere.write_text(scn.read_text().replace(
+        "project: {name: scn,", "project: {name: scn, root: /data/elsewhere,"))
+    bp = baseline_path(Config(str(elsewhere)))
+    check(bp == tmp / base.name,
+          "compare: a relative baseline is read from the config's own "
+          "folder, not project.root ({})".format(bp), failures)
 
     # -- a product rewritten after the comparison --------------------------
     import os

@@ -271,7 +271,9 @@ summary:
 # either (terrain, a building in either) is NoData in the difference. A
 # temperature change is in K (1 K = 1 degC of change).
 compare:
-    baseline: null               # e.g. 'config/baseline.yaml'
+    baseline: null               # e.g. 'baseline.yaml': a relative path
+                                 # is from THIS config file's folder,
+                                 # not project.root
     voxel:
         file: null               # e.g. '{name}_minus_baseline_voxel.nc'
     wind:

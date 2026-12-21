@@ -117,8 +117,9 @@ def print_plan(cfg, stages):
             log.info(f"  {stage}: disabled")
             continue
         if stage == "compare":
+            from .steps.compare import baseline_path
             log.info(f"  compare: this run minus the baseline "
-                     f"{cfg.resolve(cfg['compare']['baseline'])}")
+                     f"{baseline_path(cfg)}")
         else:
             src = (cfg[stage]["file_from"]
                    or cfg["domain"]["static_driver"])

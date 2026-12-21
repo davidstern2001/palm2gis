@@ -886,14 +886,15 @@ class Config:
         for stage in STAGES:
             if c[stage]["enabled"] and c[stage].get("file_from"):
                 inputs[f"{stage}.file_from"] = c[stage]["file_from"]
-        if c["compare"]["enabled"] and c["compare"]["baseline"]:
-            inputs["compare.baseline"] = c["compare"]["baseline"]
         if c["summary"]["enabled"]:
             for key in ("surface_from", "data_2d_from"):
                 if c["summary"].get(key):
                     inputs[f"summary.{key}"] = c["summary"][key]
         in_paths = {name: self.resolve(p).resolve()
                     for name, p in inputs.items() if p}
+        if c["compare"]["enabled"] and c["compare"]["baseline"]:
+            from .steps.compare import baseline_path
+            in_paths["compare.baseline"] = baseline_path(self).resolve()
         if getattr(self, "_path", None):
             in_paths["the config file"] = Path(self._path).resolve()
         for key, stage in seen.items():

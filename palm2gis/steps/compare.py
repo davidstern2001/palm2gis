@@ -130,14 +130,21 @@ def output_paths(cfg):
     return out
 
 
+def baseline_path(cfg):
+    """compare.baseline as a path. A relative one is read from the folder
+    of THIS config file, not project.root: configs usually sit side by
+    side in config/, while each run's data has a root of its own."""
+    p = Path(str(cfg["compare"]["baseline"])).expanduser()
+    return p if p.is_absolute() else Path(cfg._path).parent / p
+
+
 def load_baseline(cfg):
     """The baseline run's Config (compare.baseline)."""
     from ..config import Config, ConfigError
     from ..layout import to_new_names
     from ..log import set_message_names
 
-    raw = cfg["compare"]["baseline"]
-    path = cfg.resolve(raw)
+    path = baseline_path(cfg)
     if not path.is_file():
         raise RuntimeError("[compare] compare.baseline: {} not found. Give "
                            "the palm2gis config of the baseline run."

@@ -324,7 +324,7 @@ A PALM study usually asks what a change does — trees planted, a green roof, a 
 
 ```yaml
 compare:
-    baseline: 'config/baseline.yaml'      # the baseline run's palm2gis config
+    baseline: 'baseline.yaml'             # the baseline run's palm2gis config
     voxel:
         file: '{name}_minus_baseline_voxel.nc'
     wind:
@@ -337,7 +337,7 @@ compare:
         file: '{name}_minus_baseline_summary.csv'
 ```
 
-Run palm2gis on the baseline config first, then on the scenario: the scenario writes its own outputs, then subtracts the baseline's. `--stages compare` redoes only the comparison. Each output needs the matching product in **both** configs (`voxel.netcdf.file`, a one-file `wind.netcdf.file`, `surfaces.all_elements_gpkg.file`, `summary.file`); one the baseline does not make, or has not written yet, stops the stage with a message saying which.
+A relative `baseline` path is read from the folder of the scenario's config file — not from `project.root`, since the two runs' data usually live in different places while their configs sit side by side in `config/`. Run palm2gis on the baseline config first, then on the scenario: the scenario writes its own outputs, then subtracts the baseline's. `--stages compare` redoes only the comparison. Each output needs the matching product in **both** configs (`voxel.netcdf.file`, a one-file `wind.netcdf.file`, `surfaces.all_elements_gpkg.file`, `summary.file`); one the baseline does not make, or has not written yet, stops the stage with a message saying which.
 
 **It works on palm2gis's own outputs, not on raw PALM output**, so both runs have been through the same code: velocities destaggered to cell centres, temperatures converted, region and time window cut, terrain and buildings NoData. Destaggering is linear, so the difference of two destaggered fields is the destaggered difference; a speed is not, which is why `delta_speed` is the change in each run's speed (as each product computes it), not the length of the change in the wind vector — a wind that turns without slowing has `delta_speed` = 0 but a non-zero `delta_u` / `delta_v`.
 

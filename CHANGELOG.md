@@ -5,7 +5,8 @@
 **New stage `compare`: this run minus a baseline run** *(new feature)*
 
 - A `compare:` block in the scenario's config, with `baseline:` naming
-  the baseline run's palm2gis config, writes the difference of the two
+  the baseline run's palm2gis config (a relative path is from the
+  scenario config's own folder), writes the difference of the two
   runs' products: `compare.voxel` and `compare.wind` (`delta_<variable>`
   on the voxel / wind grid), `compare.surfaces_gpkg` and
   `compare.surfaces_fgdb` (per ground, roof and wall element) and
