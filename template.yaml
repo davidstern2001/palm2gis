@@ -63,6 +63,8 @@ input:
                                  # next to the p3d
     data_3d:       'OUTPUT/DATA_3D_NETCDF_N02'         # voxel and wind
     surface_data:  'OUTPUT/SURFACE_DATA_NETCDF_N02'    # surfaces
+    #data_2d:      'OUTPUT/DATA_2D_XY_AV_NETCDF_N02'   # summary only: PALM's
+                                 # bio indices (bio_utci*, bio_pet*, ...)
     #crs: 'EPSG:32633'           # CRS of the static driver's origin_x/y
 
 
@@ -223,6 +225,29 @@ canopy:
     #enabled: true
     lad_netcdf:
         file: '{name}_lad_3d.nc'
+
+
+# ---------------------------------------------------------------------
+# 8b. SUMMARY   the scenario at a glance: a CSV table + a PNG dashboard
+# ---------------------------------------------------------------------
+# Domain averages per record (mean, min, 5/50/95 % percentiles, max),
+# from every input that is given:
+#   data_3d       air temperature, relative / specific humidity at
+#                 `height` and wind speed + direction at `wind_heights`,
+#                 all ABOVE THE GROUND in columns without a building -
+#                 never above a roof
+#   data_2d       PALM's bio indices (UTCI, PET, perceived temperature,
+#                 MRT) without the roofs, and the share of the outdoor
+#                 area in each UTCI heat-stress class
+#   surface_data  surface temperature of the ground, roofs, walls (all
+#                 and per facing direction), roofs + walls
+# The PNG is written next to the CSV with the same name.
+summary:
+    file: null                   # e.g. '{name}_summary.csv'
+    #height: 2                   # m above the ground (air, humidity)
+    #wind_heights: [2, 4, 6, 8, 10]   # m above the ground
+    #time_zone: null             # e.g. Europe/Prague: a local-time
+                                 # column and plot axis next to UTC
 
 
 # ---------------------------------------------------------------------

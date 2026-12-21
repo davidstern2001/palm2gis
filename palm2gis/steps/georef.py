@@ -152,6 +152,13 @@ TIME_KEYS = {
              ("dt_data_output", "skip_time_data_output")),
     "surfaces": (("dt_dosurf_av", "skip_time_dosurf_av"),
                  ("dt_dosurf", "skip_time_dosurf")),
+    # the summary reads all three products, each under its own tag
+    "summary": (("dt_data_output_av", "skip_time_data_output_av"),
+                ("dt_data_output", "skip_time_data_output")),
+    "summary-surface": (("dt_dosurf_av", "skip_time_dosurf_av"),
+                        ("dt_dosurf", "skip_time_dosurf")),
+    "summary-2d": (("dt_data_output_av", "skip_time_data_output_av"),
+                   ("dt_do2d_xy", "skip_time_do2d_xy")),
 }
 
 
@@ -1230,7 +1237,8 @@ _CROSS_SECTION_DIMS = {"zu_xy", "zw_xy", "zu1_xy", "zu_xz", "zw_xz",
                        "zu_yz", "zw_yz"}
 
 STAGE_PRODUCT = {"voxel": "3d", "wind": "3d", "surfaces": "surface",
-                 "canopy": "static"}
+                 "canopy": "static", "summary": "3d",
+                 "summary-surface": "surface", "summary-2d": "2d"}
 
 
 def identify_product(nc):

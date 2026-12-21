@@ -263,3 +263,22 @@ def absolute_humidity(q, ta_k, p):
     tv = ta_k * (1.0 + EPS_V * q)
     return 1.0e3 * q * p / (RD * tv)
 
+
+
+def relative_humidity(q, ta_k, p):
+    """Relative humidity [%] from specific humidity [kg/kg], air
+    temperature [K] and absolute pressure [Pa]:
+
+        e  = q p / (0.622 + 0.378 q)                  vapour pressure
+        es = 611.2 exp(17.62 T / (243.12 + T))        Magnus, over water,
+                                                      T in degC (WMO 2008)
+        RH = 100 e / es
+
+    Not capped at 100: a value above it is what the model has, and the
+    summary should show it rather than hide it.
+    """
+    q = np.asarray(q, dtype="f8")
+    t_c = np.asarray(ta_k, dtype="f8") - 273.15
+    e = q * np.asarray(p, dtype="f8") / (0.622 + 0.378 * q)
+    es = 611.2 * np.exp(17.62 * t_c / (243.12 + t_c))
+    return 100.0 * e / es

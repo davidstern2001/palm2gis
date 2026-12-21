@@ -17,7 +17,7 @@ log = get_logger()
 # ------------------------------
 # 1. STAGE REGISTRY
 # ------------------------------
-STAGES = ("voxel", "surfaces", "wind", "canopy")
+STAGES = ("voxel", "surfaces", "wind", "canopy", "summary")
 
 # ------------------------------
 # 2. DEFAULTS
@@ -306,6 +306,17 @@ DEFAULTS = {
         # paraview_vis produced for ParaView. The stage's only output.
         "write_volume": True,
         "volume_to": None,         # null -> <prefix>lad_3d.nc
+    },
+    # Domain averages per record: a CSV and a PNG dashboard beside it.
+    "summary": {
+        "enabled": False,
+        "file_to": None,           # the CSV; the PNG takes its name
+        "file_from": None,         # 3D output: pedestrian level, wind
+        "surface_from": None,      # surface output: surface temperature
+        "data_2d_from": None,      # 2D xy output: bio indices
+        "height": 2.0,             # m above the ground
+        "wind_heights": [2.0, 4.0, 6.0, 8.0, 10.0],
+        "time_zone": None,         # extra local-time column / plot axis
     },
     "stages": list(STAGES),
 }
@@ -732,6 +743,33 @@ class Config:
                     or c["surfaces"]["derive_t_surface"]):
                 raise ConfigError("surfaces.variables must list at least "
                                   "one variable.")
+        sm = c["summary"]
+        if sm["enabled"]:
+            if not sm["file_to"]:
+                raise ConfigError("summary needs a file (the CSV).")
+            if not (sm["file_from"] or sm["surface_from"]
+                    or sm["data_2d_from"]):
+                raise ConfigError("summary needs input.data_3d, "
+                                  "input.surface_data or input.data_2d.")
+            h = sm["height"]
+            if isinstance(h, bool) or not isinstance(h, (int, float)) \
+                    or h <= 0:
+                raise ConfigError("summary.height must be a positive number "
+                                  "of metres above the ground, got {!r}."
+                                  .format(h))
+            whs = sm["wind_heights"] or []
+            if not isinstance(whs, (list, tuple)) or any(
+                    isinstance(w, bool) or not isinstance(w, (int, float))
+                    or w <= 0 for w in whs):
+                raise ConfigError("summary.wind_heights must list positive "
+                                  "heights above the ground in metres, e.g. "
+                                  "[2, 5, 10], got {!r}.".format(whs))
+            if sm.get("time_zone"):
+                from .steps.georef import parse_zone
+                try:
+                    parse_zone(str(sm["time_zone"]), "summary.time_zone")
+                except RuntimeError as exc:
+                    raise ConfigError(str(exc))
         if c["wind"]["enabled"]:
             if not c["wind"]["file_from"]:
                 raise ConfigError("wind.file_from is required when "
@@ -821,6 +859,10 @@ class Config:
         for stage in STAGES:
             if c[stage]["enabled"] and c[stage].get("file_from"):
                 inputs[f"{stage}.file_from"] = c[stage]["file_from"]
+        if c["summary"]["enabled"]:
+            for key in ("surface_from", "data_2d_from"):
+                if c["summary"].get(key):
+                    inputs[f"summary.{key}"] = c["summary"][key]
         in_paths = {name: self.resolve(p).resolve()
                     for name, p in inputs.items() if p}
         if getattr(self, "_path", None):

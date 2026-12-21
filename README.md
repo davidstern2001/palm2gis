@@ -10,7 +10,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ## Table of contents
 
-- [How it works (the four stages)](#how-it-works-the-four-stages)
+- [How it works (the five stages)](#how-it-works-the-five-stages)
 - [Installing and running](#installing-and-running)
 - [Files you get back, and how to load them](#files-you-get-back-and-how-to-load-them)
 - [Configuration](#configuration)
@@ -18,6 +18,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
   - [voxel — the 3D volume in ArcGIS Pro](#voxel--the-3d-volume-in-arcgis-pro)
   - [surfaces — roofs, ground, and walls](#surfaces--roofs-ground-and-walls)
   - [wind — gridded at absolute heights](#wind--gridded-at-absolute-heights)
+  - [summary — the scenario at a glance](#summary--the-scenario-at-a-glance)
 - [Command-line reference](#command-line-reference)
 - [Things worth knowing](#things-worth-knowing)
 - [Origins and attribution](#origins-and-attribution)
@@ -25,7 +26,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ---
 
-## How it works (the four stages)
+## How it works (the five stages)
 
 Every run first reads the **static driver** (and optionally the `_p3d` namelist for `nz`/`dz`): it provides the grid geometry, the terrain + building elevation, the domain origin and `origin_time`, and converts the metre-based `region` section into grid index ranges shared by all stages. Then the enabled stages run in order:
 
@@ -35,6 +36,7 @@ Every run first reads the **static driver** (and optionally the `_p3d` namelist 
 | 2 | `surfaces` | Every ground, roof and wall element as a time-enabled 3D quad, every face's normal pointing out of the building: GeoPackage (PolygonZ, mainly QGIS) and File Geodatabase (MultiPatch, local ArcGIS Pro); MultiPatch shapefile (web ArcGIS) |
 | 3 | `wind` | Gridded netCDF at absolute heights with `u`, `v`, `w`, `speed`, `dir_met` per timestep, for ArcGIS's flow / vector-field renderers — one file with every height on its z axis (or one file per height); optionally 3D wind arrows in a GeoPackage at the same heights |
 | 4 | `canopy` | Plant canopy from the static driver: the LAD volume lifted onto absolute heights, as a voxel NetCDF |
+| 5 | `summary` | The scenario at a glance: domain averages per record — air temperature, humidity and wind above the ground outside buildings, thermal comfort indices, surface temperature of ground, roofs and walls — as a CSV table and a PNG dashboard |
 
 Each stage is enabled/disabled in its own config section; the order (and the default for `--stages`) is the `stages:` list.
 
@@ -114,6 +116,7 @@ Everything is written under `project.output_dir`, with the filename given in eac
 | `surfaces.all_elements_fgdb` (`.gdb`) | surfaces | **For local ArcGIS Pro.** File Geodatabase, feature classes `surfaces` and `walls`, the same elements as MultiPatch (ArcGIS's 3D geometry), one row per element per timestep. What ArcGIS opens natively, with real datetimes, full-length field names and NULLs — nothing is lost relative to the GeoPackage, and the time slider works on `time` |
 | `surfaces.all_elements_multipatch` (`.shp`) | surfaces | **For web ArcGIS.** The same elements as ESRI MultiPatch — what a 3D object scene layer is published from (ArcGIS Pro: Share → Web Layer, or Create 3D Object Scene Layer Content). One feature per element instead of one per element per timestep; each variable and record is its own field. See below |
 | `wind.netcdf` | wind | **One file, every height on its z axis** (m a.s.l.): every level of the voxel's range by default, or those in `wind.netcdf.heights`, `(time, z, y, x)` with `u`, `v`, `w`, `speed`, `dir_met`, for ArcGIS's **flow / vector-field** renderers. Pick the height with the layer's z slider in ArcGIS Pro, or its `multidimensionalDefinition` in the ArcGIS Maps SDK. `per_height: true` writes one file per height instead, in a folder named after the file. A height between two PALM levels is interpolated linearly; cells where either level is inside terrain or a building are NoData. See the recipe below |
+| `summary.file` (`.csv` + `.png`) | summary | **A first look before the 3D layers.** The CSV opens in Excel (one row per record and quantity, plus "all records"); the PNG beside it is the dashboard. See below |
 | `wind.gpkg` | wind | **3D wind arrows**, layer `wind`: LineStringZ from each grid column along (u, v, w) at the same absolute heights as `wind.netcdf`, with `time`, `z`, `u`, `v`, `w`, `speed_3d`. Readable in a 3D scene (QGIS 3D view, ArcGIS Pro local scene); the time slider steps through the records. See below |
 
 Because the style is stored inside each GeoPackage, those files contain a second, non-spatial `layer_styles` table. QGIS hides it automatically, but when reading a GeoPackage in your own scripts, name the layer explicitly — `gpd.read_file(path, layer="surfaces")` — or GeoPandas/pyogrio warns about the ambiguity. Set `advanced.qgis.styles: false` if you would rather have single-layer files.
@@ -159,6 +162,7 @@ input:
     p3d:           INPUT/my_project_p3d_N02
     data_3d:       OUTPUT/DATA_3D_NETCDF_N02       # voxel and wind
     surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02  # surfaces
+    #data_2d:      OUTPUT/DATA_2D_XY_AV_NETCDF_N02 # summary: bio indices
 
 region:
     x: [100, 300]                         # metres, local PALM coordinates
@@ -194,6 +198,10 @@ wind:
 canopy:                                   # leaf area density (static driver)
     lad_netcdf:
         file: '{name}_lad_3d.nc'
+
+summary:                                  # scenario at a glance: CSV + PNG
+    file: '{name}_summary.csv'
+    time_zone: Europe/Prague              # local time next to UTC
 ```
 
 A stage runs when its section is present; `enabled: false` switches it off without deleting its settings. Rarely needed settings (`nz`/`dz` without a p3d, `origin_z`, `surface_pressure`, `qgis_styles`, record-index time selection, ...) sit in an `advanced` block.
@@ -236,8 +244,9 @@ palm2gis reads three different PALM files, each named once in `input`:
 | `input.static_driver` | static driver (model input) | all stages; `canopy` reads LAD from it | `*_static*` |
 | `input.p3d` | `_p3d` namelist (model input) | grid, output intervals, `surface_pressure`, `pt_surface` | `*_p3d*` |
 | `input.dynamic_driver` | dynamic driver (model input, optional) | root-domain `surface_pressure`; found automatically next to the p3d | `*_dynamic` |
-| `input.data_3d` | 3D output | `voxel`, `wind` | `DATA_3D_NETCDF*` |
-| `input.surface_data` | surface output | `surfaces` | `SURFACE_DATA_NETCDF*` |
+| `input.data_3d` | 3D output | `voxel`, `wind`, `summary` | `DATA_3D_NETCDF*` |
+| `input.surface_data` | surface output | `surfaces`, `summary` | `SURFACE_DATA_NETCDF*` |
+| `input.data_2d` | 2D xy cross-section output (optional) | `summary` (biometeorology: `bio_utci*`, `bio_pet*`, `bio_perct*`, `bio_mrt*`) | `DATA_2D_XY_AV_NETCDF*` |
 
 If the names were changed, the contents tell them apart: the 3D output is a gridded volume (dimensions `x`, `y`, `zu_3d`) holding `u`, `v`, `w`, `theta`; the surface output lists individual surface elements along a dimension `s` with `xs`/`ys`/`zs` and `azimuth`/`zenith`. Stages check this at start and stop immediately if they were handed the wrong product, naming both what they got and what they need, rather than failing partway through with a missing-variable error.
 
@@ -287,6 +296,20 @@ The two names are different quantities, and only one of them is an air temperatu
 **Gridded netCDF (`wind.netcdf`).** At **absolute heights** — metres above sea level, the same z as the voxel file, not heights above the ground. By default the heights are the voxel's own levels: every PALM level from the bottom of the cut up to `region.height_above_surface` above the highest surface (the voxel's k = 0 rule included), so each height lies exactly on one voxel z. `wind.netcdf.heights` lists specific heights instead. `wind.netcdf.height_step: n` keeps the voxel's range but writes only every multiple of *n* metres above sea level inside it (185, 190, 195 … for `n = 5`), each interpolated between the two PALM levels around it — at dz = 1 m and a 40 m range that is 8 heights instead of 40, so the file shrinks by the same factor; the 3D arrows use the same heights. A step with no multiple inside the range stops the run with a message; `heights` and `height_step` cannot both be set. By default it is **one file** `(time, z, y, x)` with every height on `z` (ascending), all selected records on the time axis, and `u`, `v`, `w`, `speed` (horizontal) and `dir_met`; a single layer then carries every height and the viewer picks one. A listed height that falls between two PALM levels is interpolated linearly between them, so the file holds the wind at exactly that height; a cell is NoData where either of the two levels is inside terrain or a building. A height outside the file's levels is skipped with a warning. For tools without a height selector, `wind.netcdf.per_height: true` writes one file per height instead (`z` of length 1), all in one folder named after `file` without its extension — `{name}_wind.nc` writes `{name}_wind/{name}_wind_z<height>m.nc`. A `{z}` in `file` also selects that layout and places the height in the name yourself (`{name}_wind_{z}m.nc` → `{name}_wind/{name}_wind_200m.nc`).
 
 **3D arrows (`wind.gpkg`).** One arrow per grid column (`every_nth_column` thins them), height and record, at the same absolute heights as the netCDF — `wind.netcdf.heights`, or every voxel level, also when `wind.netcdf.file` is null. Each arrow starts at the cell centre at that height and points along (u, v, w), `arrow_length_per_ms` metres per m/s (default 2). Columns inside terrain or a building at that height get no arrow. Fields: `time`, `z` (m a.s.l.), `u`, `v`, `w` and `speed_3d` = √(u² + v² + w²). The arrow is built in PALM's grid and transformed exactly into `project.output_crs`, so it keeps its metre length; `u` and `v` are turned to that CRS's east and north. At full resolution the layer has columns × heights × records arrows (a 1 m grid gives one per square metre per height per record) and the run warns above two million — raise `every_nth_column` for overviews. `wind.heights_above_surface` (the heights above the ground of the pre-0.29 layer) and `gpkg.arrows_3d` / `gpkg.tilt_with_w` are ignored with a note.
+
+
+### summary — the scenario at a glance
+
+A CSV table and a PNG dashboard of domain averages, one set per selected record, so the scenario can be judged before any 3D layer is opened. Each part comes from the input that holds it; a part whose input is not given is left out.
+
+- **Pedestrian level** (`input.data_3d`): air temperature, relative humidity and specific humidity at `summary.height` (default 2 m) **above the ground, in every column without a building** — never above a roof. The ground is PALM's own in that column: the first level that holds data (PALM masks the cells inside its terrain), half a level below its centre. The value is interpolated between the two PALM levels around ground + height; where that height lies below the first level above the ground (dz > 2 × height), that level is used and the log says for how much of the area. `ta` is PALM's own when the file has it, otherwise derived from `theta` with PALM's basic state (as in the voxel stage). Relative humidity is PALM's `rh` when present, otherwise computed from `q`, the air temperature and the basic-state pressure (Magnus formula over water).
+- **Wind** (`input.data_3d`): horizontal wind speed at each of `summary.wind_heights` (default 2, 4, 6, 8, 10 m) above the ground, the same way, and the direction of the mean wind (where it blows from).
+- **Thermal comfort** (`input.data_2d`, optional): PALM's biometeorological indices — UTCI, PET, perceived temperature, mean radiant temperature, whichever of `bio_utci*`, `bio_pet*`, `bio_perct*`, `bio_mrt*` the 2D xy output holds — in every column without a building. PALM computes them just above the local surface, which on a building is its roof, so those columns are left out. For UTCI, also the share of the outdoor area in each heat-stress class of the UTCI assessment scale (no thermal stress 9–26 °C, moderate heat stress 26–32, strong 32–38, very strong 38–46, extreme above 46, and the cold classes).
+- **Surface temperature** (`input.surface_data`): `t_surface` (PALM's own, or derived from `theta_surface`) of the ground, the roofs, the walls (all, and per facing direction), and the building envelope (roofs + walls). Means are area-weighted. Vertical faces of terrain steps, away from buildings, are reported on their own row (`terrain steps`) rather than counted as walls.
+
+Statistics per row: `n` (cells or elements), `mean`, `min`, `p05`, `p50`, `p95`, `max`. Each quantity also has an `all records` row: the mean of the record means, the lowest minimum and the highest maximum over the window. Times are UTC; `summary.time_zone: Europe/Prague` adds a local-time column and puts the plots on local time. Every source file is matched to the `time` window on its own time axis, like the other stages.
+
+The PNG has a panel with the window's key numbers, then time series: air temperature and relative humidity (mean, with the 5–95 % band of the area), the comfort indices, the UTCI heat-stress shares of the outdoor area, surface temperature per group, and wind speed per height.
 
 ---
 

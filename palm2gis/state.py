@@ -44,6 +44,8 @@ _STAGE_KEYS = {
     "wind":     ("domain", "bounds", "crs", "qgis_styles", "qgis_styles_3d",
                  "wind"),
     "canopy":   ("domain", "bounds", "crs", "canopy"),
+    "summary":  ("domain", "bounds", "celsius", "surface_pressure",
+                 "pt_surface", "csv_format", "summary"),
 }
 
 

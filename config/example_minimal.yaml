@@ -15,6 +15,7 @@ input:
     p3d:           INPUT/my_project_p3d_N02
     data_3d:       OUTPUT/DATA_3D_NETCDF_N02       # voxel and wind
     surface_data:  OUTPUT/SURFACE_DATA_NETCDF_N02  # surfaces
+    #data_2d:      OUTPUT/DATA_2D_XY_AV_NETCDF_N02 # summary: bio indices
 
 region:
     x: [100, 300]                         # metres, local PALM coordinates
@@ -50,3 +51,7 @@ wind:
 canopy:                                   # leaf area density (static driver)
     lad_netcdf:
         file: '{name}_lad_3d.nc'
+
+summary:                                  # scenario at a glance: CSV + PNG
+    file: '{name}_summary.csv'
+    time_zone: Europe/Prague              # local time next to UTC

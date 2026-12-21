@@ -1472,6 +1472,140 @@ def verify_output_dir_paths(tmp):
     return failures
 
 
+def verify_summary(tmp, pipeline_main):
+    """summary: domain averages per record as CSV + PNG - pedestrian level
+    and wind at heights above the GROUND outside buildings, bio indices
+    without roofs, surface temperature per surface group."""
+    import shutil as _sh
+    import numpy as np
+    from netCDF4 import Dataset
+    from palm2gis.config import Config
+    from palm2gis.csvfile import read_rows
+    from palm2gis.steps.georef import process_static_driver
+    from palm2gis.steps.summary import Sampler, building_mask, ground_levels
+
+    failures = []
+    # surface copy with real times (verify_fill_times blanks test_surf's)
+    _sh.copy(tmp / "test_surf", tmp / "test_surf_sum")
+    with Dataset(tmp / "test_surf_sum", "a") as nc:
+        nc["time"][:] = [0.0, 600.0, 1200.0]
+    # 2D xy output with PALM's bio indices: 20 + t outside, 50 on roofs
+    with Dataset(tmp / "test_static") as st:
+        bld = np.ma.filled(st["buildings_2d"][:], 0.0) > 0
+    with Dataset(tmp / "test_2d", "w", format="NETCDF4") as nc:
+        nc.createDimension("time", NT)
+        nc.createDimension("zu1_xy", 1)
+        nc.createDimension("y", NY)
+        nc.createDimension("x", NX)
+        nc.createVariable("time", "f8", ("time",))[:] = [0.0, 600.0, 1200.0]
+        nc.createVariable("zu1_xy", "f4", ("zu1_xy",))[:] = [1.0]
+        for name, base in (("bio_utci*_xy", 20.0), ("bio_pet*_xy", 25.0)):
+            v = nc.createVariable(name, "f4", ("time", "zu1_xy", "y", "x"),
+                                  fill_value=-9999.0)
+            v.units = "degree_C"
+            for t in range(NT):
+                v[t, 0] = np.where(bld, 50.0, base + t)
+    cfg = tmp / "config_summary.yaml"
+    cfg.write_text(f"""\
+project:
+    name: sum
+    output_dir: ./out_summary
+input:
+    static_driver: test_static
+    data_3d: test_3d
+    surface_data: test_surf_sum
+    data_2d: test_2d
+    crs: "{CRS}"
+summary:
+    file: '{{name}}_summary.csv'
+    time_zone: Europe/Prague
+advanced:
+    nz: {NZ}
+    dz: {DZ}
+""")
+    rc = pipeline_main(["-c", str(cfg), "--stages", "summary"])
+    out = tmp / "out_summary"
+    csv_p, png_p = out / "sum_summary.csv", out / "sum_summary.png"
+    check(rc == 0 and csv_p.exists() and png_p.exists()
+          and png_p.read_bytes()[:4] == b"\x89PNG",
+          "summary: writes the CSV and the PNG", failures)
+    if rc != 0 or not csv_p.exists():
+        return failures
+    rows, _d = read_rows(csv_p)
+    head = rows[0]
+    recs = [dict(zip(head, r)) for r in rows[1:]]
+    check(head[:2] == ["time (UTC)", "time (Europe/Prague)"]
+          and recs[0]["time (UTC)"] == "2026-07-15 08:00:00"
+          and recs[0]["time (Europe/Prague)"] == "2026-07-15 10:00:00",
+          "summary: times in UTC and in summary.time_zone", failures)
+
+    def pick(q, where=None, h=None, when=None):
+        return [r for r in recs if r["quantity"].startswith(q)
+                and (where is None or r["where"] == where)
+                and (h is None or r["height above ground (m)"] == h)
+                and (when is None or r["time (UTC)"] == when)]
+    t0 = "2026-07-15 08:00:00"
+    want = [("air temperature", 2.0), ("relative humidity (from q)", 2.0),
+            ("specific humidity", 2.0)] + [("wind speed", float(h))
+                                           for h in (2, 4, 6, 8, 10)]
+    miss = [q for q, h in want if len(pick(q, h=h)) != NT + 1]
+    check(not miss, "summary: every record + 'all records' for air "
+          "temperature, humidity and wind at 2..10 m (missing: {})"
+          .format(miss), failures)
+    utci = pick("UTCI", when=t0)
+    check(utci and utci[0]["mean"] == 20.0 and utci[0]["max"] == 20.0
+          and int(utci[0]["n"]) == int((~bld).sum()),
+          "summary: UTCI averaged without the roofs (mean {})"
+          .format(utci[0]["mean"] if utci else None), failures)
+    shares = [r["mean"] for r in recs if "(UTCI" in r["quantity"]
+              and r["time (UTC)"] == t0]
+    check(shares and abs(sum(shares) - 100.0) < 1e-6,
+          "summary: UTCI class shares add up to 100 %", failures)
+    surf = {r["where"]: r for r in pick("surface temperature", when=t0)}
+    check({"ground", "roofs", "walls", "buildings (roofs + walls)"}
+          <= set(surf) and surf["walls"]["mean"] < surf["roofs"]["mean"],
+          "surfaces: ground, roofs, walls and the building envelope "
+          "({})".format(sorted(surf)), failures)
+    ws = pick("wind speed", h=2.0, when=t0)
+    wd = pick("wind direction", h=2.0, when=t0)
+    check(ws and 1.9 < ws[0]["mean"] < 2.3 and wd
+          and abs(wd[0]["mean"] - 243.4) < 3.0,
+          "summary: wind speed and direction at 2 m plausible ({}, {})"
+          .format(ws[0]["mean"] if ws else None,
+                  wd[0]["mean"] if wd else None), failures)
+    check(len(pick("air temperature", when="all records")) == 1,
+          "summary: an 'all records' row per quantity", failures)
+
+    # 2 m above PALM's own ground, never above a roof: compare the sampler
+    # with the levels picked by hand from the masked 3D field
+    c = Config(str(cfg))
+    grid = process_static_driver(c)
+    outdoor = ~building_mask(grid)
+    with Dataset(tmp / "test_3d") as nc:
+        z = np.asarray(nc["zu_3d"][:], dtype="f8")
+        th = nc["theta"][0]
+        kf, zg = ground_levels(nc, grid, z, "theta", 0, outdoor)
+        smp = Sampler(z, kf, zg, 2.0)
+        got = smp.sample(lambda k: np.ma.filled(th[k].astype("f8"),
+                                                np.nan))
+    ok = not np.isfinite(got[~outdoor]).any()
+    for j, i in zip(*np.nonzero(outdoor)):
+        col = np.ma.getmaskarray(th[:, j, i])
+        k = int(np.argmax(~col[1:])) + 1
+        ground = z[k] - 1.0                     # dz = 2
+        ok &= abs(zg[j, i] - ground) < 1e-6
+        # 2 m above the ground is halfway between levels k and k + 1
+        ok &= abs(got[j, i] - 0.5 * (th[k, j, i] + th[k + 1, j, i])) < 1e-4
+    check(ok, "summary: 2 m above PALM's own ground, halfway between "
+          "the levels around it; building columns left out", failures)
+
+    from palm2gis.steps.thermo import relative_humidity
+    check(abs(relative_humidity(0.0105, 298.15, 101325.0) - 53.8) < 0.1,
+          "summary: relative humidity from q (25 degC, 10.5 g/kg -> 54 %)",
+          failures)
+    return failures
+
+
 def verify_time_zones(tmp, out, pipeline_main):
     """time.from / time.to are UTC unless they name a zone, and the
     origin_time offset is honoured rather than dropped."""
@@ -2710,6 +2844,7 @@ def main():
         failures += verify_time_zones(tmp, tmp / "out", pipeline_main)
         failures += verify_shipped_configs()
         failures += verify_output_dir_paths(tmp)
+        failures += verify_summary(tmp, pipeline_main)
         failures += verify_fgdb_guard(tmp, pipeline_main)
         failures += verify_multipatch_rows(tmp, tmp / "out", pipeline_main)
 

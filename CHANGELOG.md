@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.44.0
+
+**New stage `summary`: the scenario at a glance** *(new feature)*
+
+- A `summary:` block writes `<file>.csv` and a PNG dashboard beside it:
+  domain averages per record (mean, min, 5/50/95 % percentiles, max,
+  count) and over the whole window.
+- From `input.data_3d`: air temperature, relative and specific humidity
+  at `summary.height` (2 m), and wind speed and direction at
+  `summary.wind_heights` (2-10 m), all above PALM's own ground in
+  columns without a building - never above a roof.
+- From the new, optional `input.data_2d` (PALM's 2D xy output): the
+  biometeorological indices (UTCI, PET, perceived temperature, MRT)
+  without the roofs, and the share of the outdoor area per UTCI
+  heat-stress class.
+- From `input.surface_data`: surface temperature of the ground, roofs,
+  walls (all and per facing direction) and roofs + walls, area-weighted.
+- `summary.time_zone` (e.g. `Europe/Prague`) adds local time next to UTC.
+
 ## 0.43.1
 
 - An `output_dir` that cannot be created or written to stops with one

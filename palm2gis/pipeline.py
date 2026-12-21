@@ -12,6 +12,8 @@ Stages:
     wind      DATA_3D_NETCDF* -> gridded NetCDF per absolute height,
               all heights in one folder
     canopy    static driver LAD -> voxel NetCDF on absolute heights
+    summary   3D, surface and 2D output -> domain averages per record:
+              a CSV table and a PNG dashboard
 
 The static driver is read first in every run - it provides the grid, the
 georeferencing (origin_x/origin_y in crs.palm) and the bounds index ranges
@@ -33,6 +35,7 @@ from .steps.voxel import stage_voxel
 from .steps.surfaces import stage_surfaces
 from .steps.wind import stage_wind
 from .steps.canopy import stage_canopy
+from .steps.summary import png_path, stage_summary
 
 log = get_logger()
 
@@ -45,10 +48,12 @@ STAGE_LABELS = {
     "surfaces": "Converting the surface output",
     "wind": "Sampling wind vectors",
     "canopy": "Converting the plant canopy",
+    "summary": "Summarising the scenario",
 }
 
 STAGE_FUNCS = {"voxel": stage_voxel, "surfaces": stage_surfaces,
-               "wind": stage_wind, "canopy": stage_canopy}
+               "wind": stage_wind, "canopy": stage_canopy,
+               "summary": stage_summary}
 
 
 # ------------------------------
@@ -90,6 +95,9 @@ def stage_outputs(cfg, stage):
             out.append(cfg.out_path(cn["volume_to"]
                                     or "{}lad_3d.nc".format(cn["prefix"])))
         return out
+    if stage == "summary":
+        csv = cfg.out_path(cfg["summary"]["file_to"])
+        return [csv, png_path(csv)]
     return []
 
 

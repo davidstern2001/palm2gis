@@ -26,7 +26,8 @@ SCHEMA = {
     "project": {"name": None, "root": None, "output_dir": None,
                 "output_crs": None, "overwrite": None},
     "input": {"static_driver": None, "p3d": None, "dynamic_driver": None,
-              "data_3d": None, "surface_data": None, "crs": None},
+              "data_3d": None, "surface_data": None, "data_2d": None,
+              "crs": None},
     "region": {"x": None, "y": None, "height_above_surface": None,
                # pre-0.25 names, still accepted:
                "height_above_highest_surface": None,
@@ -49,6 +50,8 @@ SCHEMA = {
              # Removed in 0.29.0, ignored with a note:
              "heights_above_surface": None},
     "canopy": {"enabled": None, "lad_netcdf": _OUT_FILE},
+    "summary": {"enabled": None, "file": None, "height": None,
+                "wind_heights": None, "time_zone": None},
     "advanced": {
         # Subsections (0.25 onwards).
         "units": {"temperature": None, "potential_temperature": None,
@@ -195,7 +198,7 @@ def _number(val, where, minimum=None, integer=False):
 # AFTER the other surface layers have been written.
 _EXTENSIONS = {"netcdf": ".nc", "lad_netcdf": ".nc", "gpkg": ".gpkg",
                "all_elements_gpkg": ".gpkg", "all_elements_fgdb": ".gdb",
-               "all_elements_multipatch": ".shp"}
+               "all_elements_multipatch": ".shp", "summary": ".csv"}
 
 
 def _set(out, section, key, value):
@@ -586,6 +589,38 @@ def translate(user):
         if cn_on:
             notes.append("canopy: no lad_netcdf.file set - stage skipped.")
 
+    # -- summary -------------------------------------------------------------
+    sm = user.get("summary")
+    sm_on = _enabled(sm, "summary")
+    sm_file = _file(sm, name, "summary")
+    if sm_on and sm_file:
+        if not (data_3d or inp.get("surface_data") or inp.get("data_2d")):
+            raise LayoutError("summary needs input.data_3d (air temperature, "
+                              "humidity, wind), input.surface_data (surface "
+                              "temperature) or input.data_2d (thermal "
+                              "comfort).")
+        _number(sm.get("height"), "summary.height", 0)
+        whs = sm.get("wind_heights")
+        if whs is not None:
+            if not isinstance(whs, (list, tuple)):
+                raise LayoutError(
+                    "summary.wind_heights must list heights above the "
+                    f"ground in metres, e.g. [2, 5, 10], got {whs!r}.")
+            for h in whs:
+                _number(h, "summary.wind_heights", 0)
+        out["summary"] = {"enabled": True, "file_to": sm_file,
+                          "file_from": data_3d,
+                          "surface_from": inp.get("surface_data"),
+                          "data_2d_from": inp.get("data_2d")}
+        _set(out, "summary", "height", sm.get("height"))
+        if whs is not None:
+            out["summary"]["wind_heights"] = [float(h) for h in whs]
+        _set(out, "summary", "time_zone", sm.get("time_zone"))
+    else:
+        out["summary"] = {"enabled": False}
+        if sm_on and sm is not None:
+            notes.append("summary: no file set - stage skipped.")
+
     return out, notes
 
 
@@ -631,6 +666,11 @@ MESSAGE_NAMES = {
     "wind.file_from": "input.data_3d",
     "surfaces.file_from": "input.surface_data",
     "canopy.file_from": "advanced.canopy_file_from",
+    "summary-surface.file_from": "input.surface_data",
+    "summary-2d.file_from": "input.data_2d",
+    "summary.file_from": "input.data_3d",
+    "summary.surface_from": "input.surface_data",
+    "summary.data_2d_from": "input.data_2d",
     "point file_from at": "point the input file at",
     "Point file_from at": "Point the input file at",
     "wind.grid_stride": "wind.netcdf.every_nth_column",
