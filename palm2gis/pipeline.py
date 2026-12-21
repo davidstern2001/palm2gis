@@ -23,12 +23,11 @@ shared by all stages.
 import argparse
 import sys
 import os
-import time
 from pathlib import Path
 
 from .config import Config, ConfigError, STAGES
 from .log import (emit_to_file_only, get_logger, progress,
-                  setup_logging)
+                  setup_logging, stopwatch)
 from .proj_env import ensure_proj_data
 from .steps.georef import process_static_driver
 from .steps.voxel import stage_voxel
@@ -209,7 +208,7 @@ def main(argv=None):
     ap.add_argument("--log-datetime", action="store_true",
                     help="full date in timestamps (time-only is the default)")
     args = ap.parse_args(argv)
-    t0 = time.monotonic()
+    t_run = stopwatch()
 
     verbosity = "debug" if args.verbose else ("warning" if args.quiet
                                               else "info")
@@ -286,14 +285,13 @@ def main(argv=None):
             log.info(f"Stage {stage}: disabled, skipping.")
             continue
         progress(STAGE_LABELS.get(stage, stage))
-        t_stage = time.monotonic()
+        t_stage = stopwatch()
         try:
             STAGE_FUNCS[stage](cfg, grid)
         except Exception as exc:
             log.error(f"Stage {stage} failed: {exc}")
             return 1
-        log.info(f"[{stage}] stage done in "
-                 f"{time.monotonic() - t_stage:.1f} s")
+        log.info(f"[{stage}] stage done in {t_stage}")
         # Record the config behind whatever that stage actually produced,
         # and stamp each file so it can be identified on its own later.
         from .provenance import stamp_file
@@ -309,7 +307,7 @@ def main(argv=None):
                            src=cfg.resolve(src_cfg) if src_cfg else None)
         cfg._state.save()
 
-    progress("palm2gis finished OK ({:.1f}s)", time.monotonic() - t0)
+    progress("palm2gis finished OK ({})", t_run)
     return 0
 
 

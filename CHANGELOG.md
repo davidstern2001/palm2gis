@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.1
+
+- `stage done in` and `palm2gis finished OK` read long times in minutes
+  too (`44 min 25 s`), like the `wrote ... in` lines; they were plain
+  seconds (`2665.0 s`).
+
 ## 0.44.0
 
 **New stage `summary`: the scenario at a glance** *(new feature)*
