@@ -41,7 +41,11 @@ RAMP_C1 = "44,123,182,255"
 RAMP_C2 = "215,25,28,255"
 
 
-def _ramp_xml(name="palm2gis"):
+RAMP_MID = "247,247,247,255"        # diverging ramps: no change
+
+
+def _ramp_xml(name="palm2gis", diverging=False):
+    stops = "0.5;{}".format(RAMP_MID) if diverging else RAMP_STOPS
     return (
         '    <colorramp name="{n}" type="gradient">\n'
         '      <Option type="Map">\n'
@@ -52,11 +56,13 @@ def _ramp_xml(name="palm2gis"):
         '        <Option name="stops" type="QString" value="{s}"/>\n'
         '      </Option>\n'
         '    </colorramp>\n'
-    ).format(n=name, c1=RAMP_C1, c2=RAMP_C2, s=RAMP_STOPS)
+    ).format(n=name, c1=RAMP_C1, c2=RAMP_C2, s=stops)
 
 
-def _graduated_renderer(attr, vmin, vmax, n=5, geom="polygon"):
-    """Graduated colour renderer over `attr`, equal intervals."""
+def _graduated_renderer(attr, vmin, vmax, n=5, geom="polygon",
+                        diverging=False):
+    """Graduated colour renderer over `attr`, equal intervals. diverging:
+    blue - near-white - red, for a change centred on zero."""
     span = (vmax - vmin) or 1.0
     edges = [vmin + span * i / n for i in range(n + 1)]
     ranges, symbols = [], []
@@ -66,9 +72,13 @@ def _graduated_renderer(attr, vmin, vmax, n=5, geom="polygon"):
             'label="{lo:.3g} - {up:.3g}" render="true"/>\n'.format(
                 lo=edges[i], up=edges[i + 1], i=i))
         f = i / max(n - 1, 1)
-        rgb = [int(round(a + (b - a) * f)) for a, b in
-               zip([int(x) for x in RAMP_C1.split(",")],
-                   [int(x) for x in RAMP_C2.split(",")])]
+        c1 = [int(x) for x in RAMP_C1.split(",")]
+        c2 = [int(x) for x in RAMP_C2.split(",")]
+        if diverging:
+            mid = [int(x) for x in RAMP_MID.split(",")]
+            c1, c2, f = ((c1, mid, 2 * f) if f <= 0.5
+                         else (mid, c2, 2 * f - 1))
+        rgb = [int(round(a + (b - a) * f)) for a, b in zip(c1, c2)]
         col = ",".join(str(c) for c in rgb)
         symbols.append(
             '      <symbol name="{i}" type="{g}" alpha="1">\n'
@@ -91,7 +101,7 @@ def _graduated_renderer(attr, vmin, vmax, n=5, geom="polygon"):
         '{ramp}'
         '  </renderer-v2>\n'
     ).format(a=escape(attr), r="".join(ranges), s="".join(symbols),
-             ramp=_ramp_xml())
+             ramp=_ramp_xml(diverging=diverging))
 
 
 def _renderer_3d(geom="polygon", attr=None, vmin=0.0, vmax=1.0):
@@ -126,7 +136,8 @@ def _renderer_3d(geom="polygon", attr=None, vmin=0.0, vmax=1.0):
 
 
 def vector_qml(field="time", duration_s=3600.0, geom="polygon",
-               attr=None, vmin=None, vmax=None, clamp_absolute=False):
+               attr=None, vmin=None, vmax=None, clamp_absolute=False,
+               diverging=False):
     """QML for a layer whose features carry an instant in `field`.
 
     Each feature stays visible for `duration_s` after its timestamp, so an
@@ -141,7 +152,7 @@ def vector_qml(field="time", duration_s=3600.0, geom="polygon",
     body = ''
     if attr is not None and vmin is not None and vmax is not None:
         body += _graduated_renderer(attr, float(vmin), float(vmax),
-                                    geom=geom)
+                                    geom=geom, diverging=diverging)
     if clamp_absolute:
         body += _renderer_3d(geom=geom, attr=attr)
     return (

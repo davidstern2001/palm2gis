@@ -10,7 +10,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ## Table of contents
 
-- [How it works (the five stages)](#how-it-works-the-five-stages)
+- [How it works (the six stages)](#how-it-works-the-six-stages)
 - [Installing and running](#installing-and-running)
 - [Files you get back, and how to load them](#files-you-get-back-and-how-to-load-them)
 - [Configuration](#configuration)
@@ -19,6 +19,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
   - [surfaces — roofs, ground, and walls](#surfaces--roofs-ground-and-walls)
   - [wind — gridded at absolute heights](#wind--gridded-at-absolute-heights)
   - [summary — the scenario at a glance](#summary--the-scenario-at-a-glance)
+  - [compare — what the change did](#compare--what-the-change-did)
 - [Command-line reference](#command-line-reference)
 - [Things worth knowing](#things-worth-knowing)
 - [Origins and attribution](#origins-and-attribution)
@@ -26,7 +27,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ---
 
-## How it works (the five stages)
+## How it works (the six stages)
 
 Every run first reads the **static driver** (and optionally the `_p3d` namelist for `nz`/`dz`): it provides the grid geometry, the terrain + building elevation, the domain origin and `origin_time`, and converts the metre-based `region` section into grid index ranges shared by all stages. Then the enabled stages run in order:
 
@@ -37,6 +38,7 @@ Every run first reads the **static driver** (and optionally the `_p3d` namelist 
 | 3 | `wind` | Gridded netCDF at absolute heights with `u`, `v`, `w`, `speed`, `dir_met` per timestep, for ArcGIS's flow / vector-field renderers — one file with every height on its z axis (or one file per height); optionally 3D wind arrows in a GeoPackage at the same heights |
 | 4 | `canopy` | Plant canopy from the static driver: the LAD volume lifted onto absolute heights, as a voxel NetCDF |
 | 5 | `summary` | The scenario at a glance: domain averages per record — air temperature, humidity and wind above the ground outside buildings, thermal comfort indices, surface temperature of ground, roofs and walls — as a CSV table and a PNG dashboard |
+| 6 | `compare` | This run minus a baseline run (trees planted, a green roof, a new building): `delta_<variable>` on the voxel grid, at the wind heights, on every surface element, and the change in every domain average of the summary |
 
 Each stage is enabled/disabled in its own config section; the order (and the default for `--stages`) is the `stages:` list.
 
@@ -117,6 +119,9 @@ Everything is written under `project.output_dir`, with the filename given in eac
 | `surfaces.all_elements_multipatch` (`.shp`) | surfaces | **For web ArcGIS.** The same elements as ESRI MultiPatch — what a 3D object scene layer is published from (ArcGIS Pro: Share → Web Layer, or Create 3D Object Scene Layer Content). One feature per element instead of one per element per timestep; each variable and record is its own field. See below |
 | `wind.netcdf` | wind | **One file, every height on its z axis** (m a.s.l.): every level of the voxel's range by default, or those in `wind.netcdf.heights`, `(time, z, y, x)` with `u`, `v`, `w`, `speed`, `dir_met`, for ArcGIS's **flow / vector-field** renderers. Pick the height with the layer's z slider in ArcGIS Pro, or its `multidimensionalDefinition` in the ArcGIS Maps SDK. `per_height: true` writes one file per height instead, in a folder named after the file. A height between two PALM levels is interpolated linearly; cells where either level is inside terrain or a building are NoData. See the recipe below |
 | `summary.file` (`.csv` + `.png`) | summary | **A first look before the 3D layers.** The CSV opens in Excel (one row per record and quantity, plus "all records"); the PNG beside it is the dashboard. See below |
+| `compare.voxel`, `compare.wind` (`.nc`) | compare | **What the change did**, this run minus the baseline: `delta_<variable>` on the same grid as the voxel / wind file, opened the same way. Each carries a symmetric `palm2gis_display_range` (±a) for a diverging ramp centred on no change. See below |
+| `compare.surfaces_gpkg` / `_fgdb` | compare | `delta_<variable>` on every ground, roof and wall element of this run, matched to the baseline's element at the same place, with `matched` = 0 where the baseline has none |
+| `compare.summary` (`.csv` + `.png`) | compare | The change in each domain average per record: scenario mean, baseline mean, change in mean / percentiles / min / max, and both counts |
 | `wind.gpkg` | wind | **3D wind arrows**, layer `wind`: LineStringZ from each grid column along (u, v, w) at the same absolute heights as `wind.netcdf`, with `time`, `z`, `u`, `v`, `w`, `speed_3d`. Readable in a 3D scene (QGIS 3D view, ArcGIS Pro local scene); the time slider steps through the records. See below |
 
 Because the style is stored inside each GeoPackage, those files contain a second, non-spatial `layer_styles` table. QGIS hides it automatically, but when reading a GeoPackage in your own scripts, name the layer explicitly — `gpd.read_file(path, layer="surfaces")` — or GeoPandas/pyogrio warns about the ambiguity. Set `advanced.qgis.styles: false` if you would rather have single-layer files.
@@ -203,6 +208,8 @@ summary:                                  # scenario at a glance: CSV + PNG
     file: '{name}_summary.csv'
     time_zone: Europe/Prague              # local time next to UTC
 ```
+
+To compare two runs, add a `compare` block to the scenario's config and point it at the baseline's (see [compare](#compare--what-the-change-did)).
 
 A stage runs when its section is present; `enabled: false` switches it off without deleting its settings. Rarely needed settings (`nz`/`dz` without a p3d, `origin_z`, `surface_pressure`, `qgis_styles`, record-index time selection, ...) sit in an `advanced` block.
 
@@ -310,6 +317,40 @@ A CSV table and a PNG dashboard of domain averages, one set per selected record,
 Statistics per row: `n` (cells or elements), `mean`, `min`, `p05`, `p50`, `p95`, `max`. Each quantity also has an `all records` row: the mean of the record means, the lowest minimum and the highest maximum over the window. Times are UTC; `summary.time_zone: Europe/Prague` adds a local-time column and puts the plots on local time. Every source file is matched to the `time` window on its own time axis, like the other stages.
 
 The PNG has a panel with the window's key numbers, then time series: air temperature and relative humidity (mean, with the 5–95 % band of the area), the comfort indices, the UTCI heat-stress shares of the outdoor area, surface temperature per group, and wind speed per height.
+
+### compare — what the change did
+
+A PALM study usually asks what a change does — trees planted, a green roof, a new building — so the layer people want is the **difference** between two runs of the same domain. Put a `compare` block in the scenario's config and point `baseline` at the baseline run's palm2gis config:
+
+```yaml
+compare:
+    baseline: 'config/baseline.yaml'      # the baseline run's palm2gis config
+    voxel:
+        file: '{name}_minus_baseline_voxel.nc'
+    wind:
+        file: '{name}_minus_baseline_wind.nc'
+    surfaces_gpkg:
+        file: '{name}_minus_baseline_surfaces.gpkg'
+    surfaces_fgdb:
+        file: '{name}_minus_baseline_surfaces.gdb'
+    summary:
+        file: '{name}_minus_baseline_summary.csv'
+```
+
+Run palm2gis on the baseline config first, then on the scenario: the scenario writes its own outputs, then subtracts the baseline's. `--stages compare` redoes only the comparison. Each output needs the matching product in **both** configs (`voxel.netcdf.file`, a one-file `wind.netcdf.file`, `surfaces.all_elements_gpkg.file`, `summary.file`); one the baseline does not make, or has not written yet, stops the stage with a message saying which.
+
+**It works on palm2gis's own outputs, not on raw PALM output**, so both runs have been through the same code: velocities destaggered to cell centres, temperatures converted, region and time window cut, terrain and buildings NoData. Destaggering is linear, so the difference of two destaggered fields is the destaggered difference; a speed is not, which is why `delta_speed` is the change in each run's speed (as each product computes it), not the length of the change in the wind vector — a wind that turns without slowing has `delta_speed` = 0 but a non-zero `delta_u` / `delta_v`.
+
+- **Sign**: this run minus the baseline. A cooling is negative.
+- **Same grid**: the horizontal axes must be identical — the same domain, resolution, `region`, and `project.output_crs` in both configs — or the stage stops and names the axis. Heights and records are matched by value; only those in both files are compared, and the log says when some are not.
+- **NoData**: a cell that is NoData in either run is NoData in the difference: terrain, and a building that exists in only one of them. The log counts those cells.
+- **Surfaces** are matched by place and orientation, not by element index, which shifts as soon as the buildings differ. A face of this run with no counterpart (the walls of a new building) is kept with empty differences and `matched` = 0; faces only the baseline has are counted in the log. The GeoPackage's QGIS style is a blue–white–red ramp symmetric around zero.
+- **Temperature changes** are in **K** (1 K of change = 1 °C of change) with CF `units_metadata = "temperature: difference"`, so no reader adds the 273.15 offset of an absolute temperature. Both configs must use the same `advanced.units`.
+- **Wind direction**: `delta_dir_met` is the turn in degrees, −180 … 180, clockwise positive; NoData where either run is below 0.2 m/s, where a direction is noise.
+- **Summary**: per record and quantity, the scenario and baseline means, the change in mean, p05, p50, p95, min and max (the change in each statistic, not a statistic of a change), and both counts. If the buildings differ, the outdoor area differs too, so those means are over different cells — the `n` columns show it; the voxel and surface differences are cell by cell. The PNG plots the change in each mean over time.
+- **Reruns**: like every output, a difference file is kept when it exists. If either run's product was rewritten after it, the run warns that it is older than its inputs; `--overwrite` redoes it.
+
+Not compared: the canopy (the LAD change is the scenario's input, already known), the MultiPatch shapefile and the 3D wind arrows.
 
 ---
 

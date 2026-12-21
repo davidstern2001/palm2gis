@@ -14,6 +14,8 @@ Stages:
     canopy    static driver LAD -> voxel NetCDF on absolute heights
     summary   3D, surface and 2D output -> domain averages per record:
               a CSV table and a PNG dashboard
+    compare   this run minus a baseline run, from both runs' products:
+              voxel, wind, surfaces and summary differences
 
 The static driver is read first in every run - it provides the grid, the
 georeferencing (origin_x/origin_y in crs.palm) and the bounds index ranges
@@ -35,6 +37,7 @@ from .steps.surfaces import stage_surfaces
 from .steps.wind import stage_wind
 from .steps.canopy import stage_canopy
 from .steps.summary import png_path, stage_summary
+from .steps.compare import stage_compare
 
 log = get_logger()
 
@@ -48,11 +51,12 @@ STAGE_LABELS = {
     "wind": "Sampling wind vectors",
     "canopy": "Converting the plant canopy",
     "summary": "Summarising the scenario",
+    "compare": "Comparing with the baseline run",
 }
 
 STAGE_FUNCS = {"voxel": stage_voxel, "surfaces": stage_surfaces,
                "wind": stage_wind, "canopy": stage_canopy,
-               "summary": stage_summary}
+               "summary": stage_summary, "compare": stage_compare}
 
 
 # ------------------------------
@@ -97,6 +101,9 @@ def stage_outputs(cfg, stage):
     if stage == "summary":
         csv = cfg.out_path(cfg["summary"]["file_to"])
         return [csv, png_path(csv)]
+    if stage == "compare":
+        from .steps.compare import output_paths
+        return output_paths(cfg)
     return []
 
 
@@ -109,8 +116,13 @@ def print_plan(cfg, stages):
         if not cfg[stage]["enabled"]:
             log.info(f"  {stage}: disabled")
             continue
-        log.info(f"  {stage}: from "
-                 f"{cfg[stage]['file_from'] or cfg['domain']['static_driver']}")
+        if stage == "compare":
+            log.info(f"  compare: this run minus the baseline "
+                     f"{cfg.resolve(cfg['compare']['baseline'])}")
+        else:
+            src = (cfg[stage]["file_from"]
+                   or cfg["domain"]["static_driver"])
+            log.info(f"  {stage}: from {src}")
         for path in stage_outputs(cfg, stage):
             if path.exists() and not cfg.overwrite:
                 # The basic state is resolved from the drivers only in a
@@ -140,6 +152,15 @@ def _preflight(cfg, stages):
                            or "{}surfaces.gdb".format(sf["prefix"]))
         if cfg.overwrite or not gdb.exists():
             return fgdb_multipatch_problem()
+    cp = cfg["compare"]
+    if "compare" in stages and cp["enabled"] and cp["surfaces_fgdb_to"]:
+        from .steps.surfaces import fgdb_multipatch_problem
+        gdb = cfg.out_path(cp["surfaces_fgdb_to"])
+        if cfg.overwrite or not gdb.exists():
+            problem = fgdb_multipatch_problem()
+            if problem:
+                return problem.replace("surfaces.all_elements_fgdb",
+                                       "compare.surfaces_fgdb")
     return None
 
 
@@ -299,7 +320,9 @@ def main(argv=None):
         # own, so the source is resolved only once it is known to exist.
         src_cfg = (cfg[stage].get("file_from")
                    or (cfg["domain"]["static_driver"]
-                       if stage == "canopy" else None))
+                       if stage == "canopy" else None)
+                   or (cfg["compare"]["baseline"]
+                       if stage == "compare" else None))
         for path in stage_outputs(cfg, stage):
             if Path(path).exists() and cfg.was_written(path):
                 cfg.note_written(path, stage)

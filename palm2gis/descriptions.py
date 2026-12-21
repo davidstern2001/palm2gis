@@ -131,6 +131,10 @@ DESCRIPTIONS = {
               "height above the local terrain"),
     "rec": ("Record index", "PALM output record index in the source file"),
     "time": ("Time", "time of the output record (UTC)"),
+    "matched": ("Matched in baseline",
+                "1 = the baseline run has an element at the same place "
+                "and orientation; 0 = this element exists in this run "
+                "only, so its changes are empty"),
 }
 
 # Families recognised by prefix when the exact name is not listed.
@@ -154,6 +158,11 @@ def describe(name, source_long_name=None):
     key = str(name).rstrip("*")
     if key in DESCRIPTIONS:
         return DESCRIPTIONS[key]
+    # compare stage: the change in a quantity, scenario minus baseline.
+    if key.startswith("delta_") and len(key) > len("delta_"):
+        alias, text = describe(key[len("delta_"):], source_long_name)
+        return ("Change: {}".format(alias),
+                "change in {} (scenario minus baseline)".format(text))
     for prefix, alias, text in _PREFIXES:
         if key.startswith(prefix) and len(key) > len(prefix):
             rest = key[len(prefix):]

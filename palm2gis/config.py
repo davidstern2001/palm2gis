@@ -17,7 +17,7 @@ log = get_logger()
 # ------------------------------
 # 1. STAGE REGISTRY
 # ------------------------------
-STAGES = ("voxel", "surfaces", "wind", "canopy", "summary")
+STAGES = ("voxel", "surfaces", "wind", "canopy", "summary", "compare")
 
 # ------------------------------
 # 2. DEFAULTS
@@ -317,6 +317,18 @@ DEFAULTS = {
         "height": 2.0,             # m above the ground
         "wind_heights": [2.0, 4.0, 6.0, 8.0, 10.0],
         "time_zone": None,         # extra local-time column / plot axis
+    },
+    # This run minus a baseline run, from the products palm2gis made for
+    # both (see palm2gis/steps/compare.py). Each *_to is an output file;
+    # null skips it.
+    "compare": {
+        "enabled": False,
+        "baseline": None,          # the baseline run's palm2gis config
+        "voxel_to": None,          # .nc: delta_<var> of the voxel file
+        "wind_to": None,           # .nc: delta_u/v/w/speed/dir_met
+        "surfaces_gpkg_to": None,  # .gpkg: delta_<var> per element
+        "surfaces_fgdb_to": None,  # .gdb: the same as MultiPatch
+        "summary_to": None,        # .csv (+ .png): change in the averages
     },
     "stages": list(STAGES),
 }
@@ -820,6 +832,21 @@ class Config:
                 if not isinstance(v, int) or isinstance(v, bool) or v < 1:
                     raise ConfigError(f"wind.{key} must be a whole number "
                                       f"of at least 1, got {v!r}.")
+        cp = c["compare"]
+        if cp["enabled"]:
+            from .steps.compare import OUTPUTS, missing_products
+            if not cp["baseline"]:
+                raise ConfigError("compare.baseline is required: the "
+                                  "palm2gis config of the baseline run.")
+            if not any(cp.get(k) for k, _p in OUTPUTS):
+                raise ConfigError("compare: no output set - give at least "
+                                  "one of {}.".format(", ".join(
+                                      "compare." + k for k, _p in OUTPUTS)))
+            for key, prod, need in missing_products(self):
+                raise ConfigError(
+                    "compare.{} differences the {} output, which this "
+                    "config does not make - set {}.".format(key, prod,
+                                                             need))
         from .csvfile import FORMATS as _CSV_FORMATS
         if c["csv_format"] not in _CSV_FORMATS:
             raise ConfigError("csv_format must be {}, got {!r}.".format(
@@ -859,6 +886,8 @@ class Config:
         for stage in STAGES:
             if c[stage]["enabled"] and c[stage].get("file_from"):
                 inputs[f"{stage}.file_from"] = c[stage]["file_from"]
+        if c["compare"]["enabled"] and c["compare"]["baseline"]:
+            inputs["compare.baseline"] = c["compare"]["baseline"]
         if c["summary"]["enabled"]:
             for key in ("surface_from", "data_2d_from"):
                 if c["summary"].get(key):

@@ -46,6 +46,9 @@ _STAGE_KEYS = {
     "canopy":   ("domain", "bounds", "crs", "canopy"),
     "summary":  ("domain", "bounds", "celsius", "surface_pressure",
                  "pt_surface", "csv_format", "summary"),
+    # The products it reads carry the rest; a product rewritten after the
+    # comparison is caught by file time (compare._stale).
+    "compare":  ("csv_format", "qgis_styles", "qgis_styles_3d", "compare"),
 }
 
 

@@ -1606,6 +1606,239 @@ advanced:
     return failures
 
 
+def verify_compare(tmp, pipeline_main):
+    """compare: this run minus a baseline run, from both runs' products.
+
+    The scenario is the baseline with theta + 1.5 K, u + 0.5 m/s, one more
+    building (NoData in its cells), and a surface file whose elements are
+    in REVERSED order with two new walls appended - so matching by index
+    would pair the wrong faces."""
+    import shutil as _sh
+    import numpy as np
+    from netCDF4 import Dataset
+    from palm2gis.csvfile import read_rows
+
+    failures = []
+    # -- scenario inputs ---------------------------------------------------
+    _sh.copy(tmp / "test_static", tmp / "test_static_scn")
+    new_bld = (slice(14, 16), slice(14, 16))
+    with Dataset(tmp / "test_static_scn", "a") as st:
+        b = np.ma.filled(st["buildings_2d"][:], 0.0)
+        b[new_bld] = 6.0
+        st["buildings_2d"][:] = np.ma.masked_where(b == 0.0, b)
+    _sh.copy(tmp / "test_3d", tmp / "test_3d_scn")
+    with Dataset(tmp / "test_3d_scn", "a") as nc:
+        for name, add in (("theta", 1.5), ("u", 0.5), ("v", 0.0),
+                          ("w", 0.0), ("q", 0.0)):
+            var = nc[name]
+            data = var[:]
+            data = data + add
+            data[(slice(None), slice(0, 5)) + new_bld] = np.ma.masked
+            var[:] = data
+    with Dataset(tmp / "test_surf") as nc:
+        arr = {k: np.asarray(nc[k][:]) for k in ("xs", "ys", "zs",
+                                                 "zenith", "azimuth")}
+        th = np.asarray(nc["theta_surface"][:])
+    for name, order, extra in (("test_surf_cmp", None, 0),
+                               ("test_surf_scn", slice(None, None, -1), 2)):
+        n0 = th.shape[1]
+        idx = np.arange(n0)[order] if order is not None else np.arange(n0)
+        with Dataset(tmp / name, "w", format="NETCDF4") as nc:
+            nc.createDimension("time", NT)
+            nc.createDimension("s", n0 + extra)
+            nc.createVariable("time", "f8", ("time",))[:] = [0.0, 600.0,
+                                                             1200.0]
+            for k in ("xs", "ys", "zs", "zenith"):
+                nc.createVariable(k, "f4", ("s",))[:] = np.append(
+                    arr[k][idx], {"xs": [29.0, 31.0], "ys": [28.0, 28.0],
+                                  "zs": [3.0, 3.0],
+                                  "zenith": [90.0, 90.0]}[k][:extra])
+            nc.createVariable("azimuth", "f4", ("s",), fill_value=-9999.0)[
+                :] = np.append(arr["azimuth"][idx], [180.0, 180.0][:extra])
+            v = nc.createVariable("theta_surface", "f4", ("time", "s"))
+            plus = 2.0 if extra else 0.0
+            v[:] = np.concatenate([th[:, idx] + plus,
+                                   np.full((NT, extra), 300.0)], axis=1)
+
+    common = f"""\
+input:
+    static_driver: {{static}}
+    data_3d: {{data_3d}}
+    surface_data: {{surf}}
+    crs: "{CRS}"
+region:
+    height_above_surface: 10
+    {{x}}
+voxel:
+    variables: [u, v, w, theta, ta, speed]
+    netcdf: {{{{file: '{{{{name}}}}_voxel.nc'}}}}
+wind:
+    netcdf: {{{{file: '{{{{name}}}}_wind.nc', heights: [180.0, 183.0]}}}}
+surfaces:
+    variables: [theta_surface, t_surface]
+    all_elements_gpkg: {{{{file: '{{{{name}}}}_surfaces.gpkg'}}}}
+summary:
+    file: '{{{{name}}}}_summary.csv'
+    wind_heights: [2, 4]
+advanced:
+    grid: {{{{nz: {NZ}, dz: {DZ}}}}}
+"""
+    base = tmp / "config_cmp_base.yaml"
+    base.write_text("project: {name: base, output_dir: ./out_cmp_base}\n"
+                    + common.format(static="test_static",
+                                    data_3d="test_3d", surf="test_surf_cmp",
+                                    x=""))
+    compare = """\
+compare:
+    baseline: {}
+    voxel: {{file: '{{name}}_minus_base_voxel.nc'}}
+    wind: {{file: '{{name}}_minus_base_wind.nc'}}
+    surfaces_gpkg: {{file: '{{name}}_minus_base_surfaces.gpkg'}}
+    surfaces_fgdb: {{file: '{{name}}_minus_base_surfaces.gdb'}}
+    summary: {{file: '{{name}}_minus_base_summary.csv'}}
+"""
+    scn = tmp / "config_cmp_scn.yaml"
+    scn.write_text("project: {name: scn, output_dir: ./out_cmp_scn}\n"
+                   + common.format(static="test_static_scn",
+                                   data_3d="test_3d_scn",
+                                   surf="test_surf_scn", x="")
+                   + compare.format(base.name))
+    logf = tmp / "compare_run.log"
+
+    def run(cfgfile, *extra):
+        return pipeline_main(["-c", str(cfgfile), "--log-file", str(logf)]
+                             + list(extra))
+
+    rc_b = run(base)
+    rc = run(scn)
+    out = tmp / "out_cmp_scn"
+    names = ("voxel.nc", "wind.nc", "surfaces.gpkg", "surfaces.gdb",
+             "summary.csv", "summary.png")
+    paths = {n: out / "scn_minus_base_{}".format(n) for n in names}
+    check(rc_b == 0 and rc == 0 and all(p.exists() for p in paths.values()),
+          "compare: both runs and every difference output written", failures)
+    if rc != 0 or not paths["voxel.nc"].exists():
+        print(logf.read_text()[-3000:])
+        return failures
+
+    # -- voxel -------------------------------------------------------------
+    with Dataset(paths["voxel.nc"]) as nc:
+        dth = np.ma.filled(nc["delta_theta"][:], np.nan)
+        dta = np.ma.filled(nc["delta_ta"][:], np.nan)
+        du = np.ma.filled(nc["delta_u"][:], np.nan)
+        dsp = np.ma.filled(nc["delta_speed"][:], np.nan)
+        z = nc["z"][:]
+        units_ta = nc["delta_ta"].units
+        meta = getattr(nc["delta_ta"], "units_metadata", "")
+        rng = nc["delta_theta"].palm2gis_display_range
+        lname = nc["delta_theta"].long_name
+        has_crs = "crs" in nc.variables and nc["delta_u"].grid_mapping
+    with Dataset(tmp / "out_cmp_base" / "base_voxel.nc") as nc:
+        z_base = nc["z"][:]
+        th_base = np.ma.filled(nc["theta"][:], np.nan)
+    ok = np.isfinite(dth)
+    check(np.allclose(dth[ok], 1.5, atol=1e-3)
+          and np.allclose(dta[np.isfinite(dta)], 1.5, atol=0.05),
+          "compare: delta_theta = +1.5 K everywhere both runs have air, "
+          "delta_ta about the same", failures)
+    nb = (slice(None), slice(None)) + new_bld
+    check(np.isnan(dth[nb][:, :2]).all()
+          and np.isfinite(th_base[nb][:, :2]).any(),
+          "compare: cells of the new building are NoData in the "
+          "difference (air in the baseline)", failures)
+    check(units_ta == "K" and meta == "temperature: difference"
+          and np.isclose(rng[0], -rng[1]) and "scenario minus baseline"
+          in lname and has_crs and np.allclose(z, z_base),
+          "compare: a temperature change is in K (units_metadata), the "
+          "display range is symmetric, the grid and crs are the voxel's",
+          failures)
+    check(abs(np.nanmedian(du) - 0.5) < 1e-3
+          and abs(np.nanmedian(dsp) - 0.5 * 2.0 / np.hypot(2.0, 1.0))
+          < 0.05,
+          "compare: delta_u of the destaggered fields is +0.5 m/s; "
+          "delta_speed is the change in speed, not |delta vector|",
+          failures)
+
+    # -- wind --------------------------------------------------------------
+    with Dataset(paths["wind.nc"]) as nc:
+        dd = np.ma.filled(nc["delta_dir_met"][:], np.nan)
+        dwu = np.ma.filled(nc["delta_u"][:], np.nan)
+        nz_w = nc.dimensions["z"].size
+    check(nz_w == 2 and np.nanmax(np.abs(dd)) <= 180.0
+          and abs(np.nanmedian(dwu) - 0.5) < 1e-3,
+          "compare: wind differences at both heights, direction change "
+          "within -180 .. 180", failures)
+
+    # -- surfaces ----------------------------------------------------------
+    import pyogrio
+    g = pyogrio.read_dataframe(paths["surfaces.gpkg"], layer="surfaces")
+    n_base = len(np.asarray(Dataset(tmp / "test_surf_cmp")["xs"][:]))
+    m = g["matched"] == 1
+    check(len(g) == (n_base + 2) * NT and int(m.sum()) == n_base * NT
+          and np.allclose(g.loc[m, "delta_theta_surface"], 2.0, atol=1e-4)
+          and g.loc[~m, "delta_theta_surface"].isna().all()
+          and np.allclose(g.loc[m, "delta_t_surface"], 2.0, atol=0.05),
+          "compare: surface elements matched by place despite the "
+          "reversed order (+2 K); the two new walls have matched = 0 and "
+          "no difference", failures)
+    styled = (out / "scn_minus_base_surfaces.qml").exists()
+    gdb_layers = [n for n, _t in pyogrio.list_layers(paths["surfaces.gdb"])]
+    check(styled and gdb_layers == ["surfaces"],
+          "compare: the GeoPackage has its QGIS style, the .gdb its layer",
+          failures)
+
+    # -- summary -----------------------------------------------------------
+    rows, _d = read_rows(paths["summary.csv"])
+    head = rows[0]
+    recs = [dict(zip(head, r)) for r in rows[1:]]
+    air = [r for r in recs if r["quantity"] == "air temperature"]
+    check(air and all(abs(r["change in mean"] - 1.5) < 0.05 for r in air)
+          and "baseline mean" in head and "n baseline" in head,
+          "compare: summary - the air temperature mean rose by ~1.5 K in "
+          "every record", failures)
+
+    # -- refusals ----------------------------------------------------------
+    other = tmp / "config_cmp_other.yaml"
+    other.write_text("project: {name: other, output_dir: ./out_cmp_other}"
+                     "\n" + common.format(static="test_static",
+                                          data_3d="test_3d",
+                                          surf="test_surf_cmp",
+                                          x="x: [4, 30]"))
+    run(other, "--stages", "voxel")
+    bad = tmp / "config_cmp_bad.yaml"
+    bad.write_text(scn.read_text().replace(base.name, other.name)
+                   .replace("out_cmp_scn", "out_cmp_bad"))
+    rc_bad = run(bad, "--stages", "voxel", "compare")
+    text = logf.read_text()
+    check(rc_bad != 0 and "the x axes differ" in text,
+          "compare: refuses a baseline on another grid, naming the axis",
+          failures)
+    from palm2gis.config import Config, ConfigError
+    nov = tmp / "config_cmp_novoxel.yaml"
+    nov.write_text(scn.read_text().replace(
+        "    netcdf: {file: '{name}_voxel.nc'}\n", ""))
+    try:
+        Config(str(nov))
+        msg = ""
+    except ConfigError as exc:
+        msg = str(exc)
+    check("compare.voxel_to differences the voxel output" in msg,
+          "compare: a config without the product it compares is refused",
+          failures)
+
+    # -- a product rewritten after the comparison --------------------------
+    import os
+    import time as _time
+    later = _time.time() + 5
+    os.utime(tmp / "out_cmp_base" / "base_voxel.nc", (later, later))
+    run(scn, "--stages", "compare")
+    check("is older than base_voxel.nc" in logf.read_text()
+          or "is older than" in logf.read_text(),
+          "compare: an output older than its inputs is kept with a "
+          "warning", failures)
+    return failures
+
+
 def verify_time_zones(tmp, out, pipeline_main):
     """time.from / time.to are UTC unless they name a zone, and the
     origin_time offset is honoured rather than dropped."""
@@ -2845,6 +3078,8 @@ def main():
         failures += verify_shipped_configs()
         failures += verify_output_dir_paths(tmp)
         failures += verify_summary(tmp, pipeline_main)
+        print("Verifying the comparison with a baseline run ...")
+        failures += verify_compare(tmp, pipeline_main)
         failures += verify_fgdb_guard(tmp, pipeline_main)
         failures += verify_multipatch_rows(tmp, tmp / "out", pipeline_main)
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.45.0
+
+**New stage `compare`: this run minus a baseline run** *(new feature)*
+
+- A `compare:` block in the scenario's config, with `baseline:` naming
+  the baseline run's palm2gis config, writes the difference of the two
+  runs' products: `compare.voxel` and `compare.wind` (`delta_<variable>`
+  on the voxel / wind grid), `compare.surfaces_gpkg` and
+  `compare.surfaces_fgdb` (per ground, roof and wall element) and
+  `compare.summary` (the change in every domain average, CSV + PNG).
+- It reads palm2gis's own outputs, so both runs are destaggered,
+  converted, cut and masked by the same code. `delta_speed` is the change
+  in each run's speed, not the length of the change in the vector.
+- The horizontal grid must be identical in both runs; heights and records
+  are matched by value. A cell that is NoData in either run (terrain, or
+  a building in either) is NoData in the difference.
+- Surface elements are matched by place and orientation, not by index;
+  a face of this run with no counterpart gets `matched` = 0 and empty
+  differences.
+- A temperature change is in K, marked `units_metadata = "temperature:
+  difference"`; a direction change is -180 .. 180 degrees, NoData below
+  0.2 m/s. Each netCDF variable carries a symmetric display range, and
+  the GeoPackage style a blue-white-red ramp centred on zero.
+- An existing difference file older than either run's product is kept
+  with a warning (`--overwrite` redoes it).
+
 ## 0.44.1
 
 - `stage done in` and `palm2gis finished OK` read long times in minutes

@@ -251,6 +251,40 @@ summary:
 
 
 # ---------------------------------------------------------------------
+# 8c. COMPARE   this run minus a baseline run
+# ---------------------------------------------------------------------
+# What did the change do? Put this block in the SCENARIO's config and
+# point `baseline` at the baseline run's palm2gis config. Run palm2gis
+# on the baseline first; this run then writes its own outputs and
+# subtracts the baseline's from them:
+#   voxel          delta_<var> for every variable both voxel files hold
+#                  (needs voxel.netcdf.file in both configs)
+#   wind           delta_u/v/w/speed/dir_met (needs wind.netcdf.file,
+#                  one file, in both)
+#   surfaces_gpkg  delta_<var> on each ground, roof and wall element,
+#   surfaces_fgdb  matched to the baseline's by place (needs
+#                  surfaces.all_elements_gpkg.file in both)
+#   summary        the change in every domain average, CSV + PNG
+#                  (needs summary.file in both)
+# Sign: this run minus the baseline. Both runs need the same domain,
+# region, time window, output CRS and units; a cell that is NoData in
+# either (terrain, a building in either) is NoData in the difference. A
+# temperature change is in K (1 K = 1 degC of change).
+compare:
+    baseline: null               # e.g. 'config/baseline.yaml'
+    voxel:
+        file: null               # e.g. '{name}_minus_baseline_voxel.nc'
+    wind:
+        file: null               # e.g. '{name}_minus_baseline_wind.nc'
+    surfaces_gpkg:
+        file: null               # e.g. '{name}_minus_baseline_surfaces.gpkg'
+    surfaces_fgdb:
+        file: null               # e.g. '{name}_minus_baseline_surfaces.gdb'
+    summary:
+        file: null               # e.g. '{name}_minus_baseline_summary.csv'
+
+
+# ---------------------------------------------------------------------
 # 9. ADVANCED   leave out unless you know you need it
 # ---------------------------------------------------------------------
 #advanced:

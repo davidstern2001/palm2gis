@@ -52,6 +52,9 @@ SCHEMA = {
     "canopy": {"enabled": None, "lad_netcdf": _OUT_FILE},
     "summary": {"enabled": None, "file": None, "height": None,
                 "wind_heights": None, "time_zone": None},
+    "compare": {"enabled": None, "baseline": None, "voxel": _OUT_FILE,
+                "wind": _OUT_FILE, "surfaces_gpkg": _OUT_FILE,
+                "surfaces_fgdb": _OUT_FILE, "summary": _OUT_FILE},
     "advanced": {
         # Subsections (0.25 onwards).
         "units": {"temperature": None, "potential_temperature": None,
@@ -198,7 +201,10 @@ def _number(val, where, minimum=None, integer=False):
 # AFTER the other surface layers have been written.
 _EXTENSIONS = {"netcdf": ".nc", "lad_netcdf": ".nc", "gpkg": ".gpkg",
                "all_elements_gpkg": ".gpkg", "all_elements_fgdb": ".gdb",
-               "all_elements_multipatch": ".shp", "summary": ".csv"}
+               "all_elements_multipatch": ".shp", "summary": ".csv",
+               # compare.<output>
+               "voxel": ".nc", "wind": ".nc", "surfaces_gpkg": ".gpkg",
+               "surfaces_fgdb": ".gdb"}
 
 
 def _set(out, section, key, value):
@@ -621,6 +627,26 @@ def translate(user):
         if sm_on and sm is not None:
             notes.append("summary: no file set - stage skipped.")
 
+    # -- compare -------------------------------------------------------------
+    cp = user.get("compare")
+    cp_on = _enabled(cp, "compare")
+    cp_files = {k: _file((cp or {}).get(k), name, f"compare.{k}")
+                for k in ("voxel", "wind", "surfaces_gpkg", "surfaces_fgdb",
+                          "summary")}
+    if cp_on and any(cp_files.values()):
+        base = cp.get("baseline")
+        if not base or not isinstance(base, str):
+            raise LayoutError("compare.baseline must be the palm2gis config "
+                              "of the baseline run, e.g. "
+                              "'config/baseline.yaml'.")
+        out["compare"] = {"enabled": True, "baseline": base}
+        for k, f in cp_files.items():
+            out["compare"][f"{k}_to"] = f
+    else:
+        out["compare"] = {"enabled": False}
+        if cp_on and cp is not None:
+            notes.append("compare: no output file set - stage skipped.")
+
     return out, notes
 
 
@@ -680,6 +706,16 @@ MESSAGE_NAMES = {
     "wind.grid_per_height": "wind.netcdf.per_height",
     "wind.grid_height_step": "wind.netcdf.height_step",
     "csv_format must": "advanced.csv_format must",
+    "compare.voxel_to": "compare.voxel",
+    "compare.wind_to": "compare.wind",
+    "compare.surfaces_gpkg_to": "compare.surfaces_gpkg",
+    "compare.surfaces_fgdb_to": "compare.surfaces_fgdb",
+    "compare.summary_to": "compare.summary",
+    "voxel.file_to": "voxel.netcdf.file",
+    "wind.grid_to (one file, not per height)":
+        "wind.netcdf.file (one file: per_height false)",
+    "surfaces.write_all_elements_gpkg": "surfaces.all_elements_gpkg.file",
+    "summary.file_to": "summary.file",
 }
 _MESSAGE_RE = re.compile(
     r"(?<![\w.])(" + "|".join(re.escape(k) for k in
