@@ -44,6 +44,8 @@ _STAGE_KEYS = {
     "wind":     ("domain", "bounds", "crs", "qgis_styles", "qgis_styles_3d",
                  "wind"),
     "canopy":   ("domain", "bounds", "crs", "canopy"),
+    # The indices are always degC (the scale they are defined on).
+    "bio":      ("domain", "bounds", "crs", "temperature_units", "bio"),
     "summary":  ("domain", "bounds", "celsius", "surface_pressure",
                  "pt_surface", "csv_format", "summary"),
     # The products it reads carry the rest; a product rewritten after the

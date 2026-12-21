@@ -63,8 +63,9 @@ input:
                                  # next to the p3d
     data_3d:       'OUTPUT/DATA_3D_NETCDF_N02'         # voxel and wind
     surface_data:  'OUTPUT/SURFACE_DATA_NETCDF_N02'    # surfaces
-    #data_2d:      'OUTPUT/DATA_2D_XY_AV_NETCDF_N02'   # summary only: PALM's
-                                 # bio indices (bio_utci*, bio_pet*, ...)
+    #data_2d:      'OUTPUT/DATA_2D_XY_AV_NETCDF_N02'   # bio and summary:
+                                 # PALM's bio indices (bio_utci*, bio_pet*,
+                                 # ...)
     #crs: 'EPSG:32633'           # CRS of the static driver's origin_x/y
 
 
@@ -228,6 +229,23 @@ canopy:
 
 
 # ---------------------------------------------------------------------
+# 8a. BIO   thermal comfort as a 2D map  (reads data_2d)
+# ---------------------------------------------------------------------
+# PALM's biometeorological indices - UTCI, PET, perceived temperature
+# (perct), mean radiant temperature (mrt), whichever the 2D xy output
+# holds - as one time-enabled netCDF raster (time, y, x) in degC, for
+# ArcGIS Pro (Add Multidimensional Raster Layer) and QGIS. PALM computes
+# them just above the local surface, which on a building is the roof:
+# those columns are NoData. With UTCI, `utci_class` is added: the UTCI
+# heat-stress class, -5 extreme cold .. 0 no thermal stress .. 4 extreme
+# heat stress.
+bio:
+    #indices: []                 # e.g. [utci, pet]; empty = all found
+    netcdf:
+        file: null               # e.g. '{name}_bio.nc'
+
+
+# ---------------------------------------------------------------------
 # 8b. SUMMARY   the scenario at a glance: a CSV table + a PNG dashboard
 # ---------------------------------------------------------------------
 # Domain averages per record (mean, min, 5/50/95 % percentiles, max),
@@ -261,6 +279,9 @@ summary:
 #                  (needs voxel.netcdf.file in both configs)
 #   wind           delta_u/v/w/speed/dir_met (needs wind.netcdf.file,
 #                  one file, in both)
+#   bio            delta_utci, delta_pet, ... as a 2D map, and
+#                  delta_utci_class: heat-stress classes gained or lost
+#                  (needs bio.netcdf.file in both)
 #   surfaces_gpkg  delta_<var> on each ground, roof and wall element,
 #   surfaces_fgdb  matched to the baseline's by place (needs
 #                  surfaces.all_elements_gpkg.file in both)
@@ -278,6 +299,8 @@ compare:
         file: null               # e.g. '{name}_minus_baseline_voxel.nc'
     wind:
         file: null               # e.g. '{name}_minus_baseline_wind.nc'
+    bio:
+        file: null               # e.g. '{name}_minus_baseline_bio.nc'
     surfaces_gpkg:
         file: null               # e.g. '{name}_minus_baseline_surfaces.gpkg'
     surfaces_fgdb:

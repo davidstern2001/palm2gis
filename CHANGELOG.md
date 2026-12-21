@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.46.0
+
+**New stage `bio`: thermal comfort as a 2D map** *(new feature)*
+
+- A `bio:` block (`bio.netcdf.file`) writes PALM's biometeorological
+  indices from `input.data_2d` - UTCI, PET, perceived temperature, MRT,
+  whichever the file holds (`bio.indices` narrows it) - as one
+  time-enabled netCDF raster `(time, y, x)` in degC, in the output CRS,
+  for ArcGIS Pro's multidimensional raster layer and QGIS.
+- Columns with a building are NoData: PALM's bio level is on the roof
+  there.
+- `utci_class` holds the UTCI heat-stress class, -5 extreme cold stress
+  .. 0 no thermal stress .. 4 extreme heat stress.
+- `compare.bio` differences it between two runs: `delta_utci`,
+  `delta_pet`, ... (K) and `delta_utci_class`, how many heat-stress
+  classes each place moved.
+
 ## 0.45.0
 
 **New stage `compare`: this run minus a baseline run** *(new feature)*

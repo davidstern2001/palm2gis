@@ -12,6 +12,8 @@ Stages:
     wind      DATA_3D_NETCDF* -> gridded NetCDF per absolute height,
               all heights in one folder
     canopy    static driver LAD -> voxel NetCDF on absolute heights
+    bio       2D output -> UTCI, PET, perceived temperature, MRT and the
+              UTCI heat-stress class as a time-enabled 2D netCDF raster
     summary   3D, surface and 2D output -> domain averages per record:
               a CSV table and a PNG dashboard
     compare   this run minus a baseline run, from both runs' products:
@@ -38,6 +40,7 @@ from .steps.wind import stage_wind
 from .steps.canopy import stage_canopy
 from .steps.summary import png_path, stage_summary
 from .steps.compare import stage_compare
+from .steps.bio import stage_bio
 
 log = get_logger()
 
@@ -50,13 +53,15 @@ STAGE_LABELS = {
     "surfaces": "Converting the surface output",
     "wind": "Sampling wind vectors",
     "canopy": "Converting the plant canopy",
+    "bio": "Mapping the thermal comfort indices",
     "summary": "Summarising the scenario",
     "compare": "Comparing with the baseline run",
 }
 
 STAGE_FUNCS = {"voxel": stage_voxel, "surfaces": stage_surfaces,
                "wind": stage_wind, "canopy": stage_canopy,
-               "summary": stage_summary, "compare": stage_compare}
+               "bio": stage_bio, "summary": stage_summary,
+               "compare": stage_compare}
 
 
 # ------------------------------
@@ -98,6 +103,8 @@ def stage_outputs(cfg, stage):
             out.append(cfg.out_path(cn["volume_to"]
                                     or "{}lad_3d.nc".format(cn["prefix"])))
         return out
+    if stage == "bio":
+        return [cfg.out_path(cfg["bio"]["file_to"])]
     if stage == "summary":
         csv = cfg.out_path(cfg["summary"]["file_to"])
         return [csv, png_path(csv)]

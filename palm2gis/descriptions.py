@@ -65,6 +65,14 @@ DESCRIPTIONS = {
     "bio_pet": ("PET", "physiological equivalent temperature"),
     "bio_utci": ("UTCI", "universal thermal climate index"),
     "bio_perct": ("Perceived temperature", "perceived temperature"),
+    # the bio stage's names for the same indices
+    "utci": ("UTCI", "universal thermal climate index (UTCI)"),
+    "pet": ("PET", "physiological equivalent temperature (PET)"),
+    "perct": ("Perceived temperature", "perceived temperature"),
+    "mrt": ("Mean radiant temperature", "mean radiant temperature"),
+    "utci_class": ("UTCI heat-stress class",
+                   "UTCI heat-stress class: -5 extreme cold stress .. 0 no "
+                   "thermal stress .. 4 extreme heat stress"),
 
     # -- wind samples (wind stage) -----------------------------------------
     "speed": ("Wind speed", "horizontal wind speed, sqrt(u^2 + v^2)"),

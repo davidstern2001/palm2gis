@@ -10,6 +10,9 @@ output:
             voxel files hold (u, v, w, ta, theta, q, speed, ...)
   wind      `delta_u`, `delta_v`, `delta_w`, `delta_speed` and
             `delta_dir_met` at the wind file's heights
+  bio       `delta_utci`, `delta_pet`, ... on the 2D map of the
+            thermal comfort indices, and `delta_utci_class`: how many
+            UTCI heat-stress classes the change moved each place
   surfaces  `delta_<var>` on every ground, roof and wall element of this
             run, matched to the baseline's element at the same place
   summary   the change in each domain average, per record, as a CSV and
@@ -69,7 +72,7 @@ _TEMP_UNITS = {"k", "kelvin", "degc", "degree_c", "degrees_c", "deg_c",
                "degree_"}
 
 # compare.<key> -> the product it differences.
-OUTPUTS = (("voxel_to", "voxel"), ("wind_to", "wind"),
+OUTPUTS = (("voxel_to", "voxel"), ("wind_to", "wind"), ("bio_to", "bio"),
            ("surfaces_gpkg_to", "surfaces"),
            ("surfaces_fgdb_to", "surfaces"), ("summary_to", "summary"))
 
@@ -77,6 +80,7 @@ OUTPUTS = (("voxel_to", "voxel"), ("wind_to", "wind"),
 _NEEDS = {
     "voxel": "voxel.file_to",
     "wind": "wind.grid_to (one file, not per height)",
+    "bio": "bio.file_to",
     "surfaces": "surfaces.write_all_elements_gpkg",
     "summary": "summary.file_to",
 }
@@ -97,6 +101,9 @@ def product_paths(cfg):
     wd = cfg["wind"]
     if wd["enabled"] and wd["grid_to"] and not per_height(wd):
         out["wind"] = cfg.out_path(wd["grid_to"])
+    bo = cfg["bio"]
+    if bo["enabled"] and bo["file_to"]:
+        out["bio"] = cfg.out_path(bo["file_to"])
     sf = cfg["surfaces"]
     if sf["enabled"] and sf["write_all_elements_gpkg"]:
         out["surfaces"] = cfg.out_path(
@@ -243,13 +250,15 @@ def _symmetric_range(ncvar, n_rec, lo, hi, fill):
 # 3. GRIDDED PRODUCTS (VOXEL, WIND)
 # ------------------------------
 def _grid_dims(nc, name):
-    """(time, z, y, x) dimension names of the 4-D data variables of a
-    palm2gis netCDF, from the first one found."""
-    for var in nc.variables.values():
-        if var.ndim == 4 and var.dimensions[0] == "time":
-            return var.dimensions
-    raise RuntimeError("[compare] {} holds no (time, z, y, x) variable - "
-                       "not a palm2gis voxel or wind file.".format(name))
+    """(time, z, y, x) - or (time, y, x) for a 2D map - dimension names of
+    the data variables of a palm2gis netCDF, from the first one found."""
+    for ndim in (4, 3):
+        for var in nc.variables.values():
+            if var.ndim == ndim and var.dimensions[0] == "time":
+                return var.dimensions
+    raise RuntimeError("[compare] {} holds no (time, [z,] y, x) variable - "
+                       "not a palm2gis voxel, wind or bio file."
+                       .format(name))
 
 
 def _check_horizontal(sc, bs, dims, names):
@@ -339,10 +348,15 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
             raise RuntimeError("[compare] {} and {} have different axes ({} "
                                "and {}).".format(*names, dims,
                                                  _grid_dims(bs, names[1])))
-        tdim, zdim, ydim, xdim = dims
+        if len(dims) == 4:
+            tdim, zdim, ydim, xdim = dims
+        else:
+            (tdim, ydim, xdim), zdim = dims, None
         _check_horizontal(sc, bs, (ydim, xdim), names)
         recs = _pair_times(sc, bs, names)
-        ka, kb = _pair_levels(sc, bs, zdim, names)
+        # A 2D map has one "level", read as (time, y, x).
+        ka, kb = (_pair_levels(sc, bs, zdim, names) if zdim
+                  else ([None], [None]))
 
         data = [n for n, v in sc.variables.items()
                 if v.dimensions == dims and n in bs.variables
@@ -380,11 +394,13 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
                           "minus the baseline's. NoData where either run "
                           "has none (terrain, or a building in either).")
             fo.createDimension(tdim, len(recs))
-            fo.createDimension(zdim, len(ka))
+            if zdim:
+                fo.createDimension(zdim, len(ka))
             fo.createDimension(ydim, len(sc.dimensions[ydim]))
             fo.createDimension(xdim, len(sc.dimensions[xdim]))
             _copy_var(sc, fo, tdim, [r[0] for r in recs])
-            _copy_var(sc, fo, zdim, ka)
+            if zdim:
+                _copy_var(sc, fo, zdim, ka)
             _copy_var(sc, fo, ydim)
             _copy_var(sc, fo, xdim)
             gm = None
@@ -417,6 +433,13 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
                         "-180 .. 180 degrees, positive = turned clockwise. "
                         "NoData where either run is below {:g} m/s, where a "
                         "direction is noise.".format(CALM))
+                elif n == "utci_class":
+                    ov.units = "1"
+                    ov.comment = (
+                        "change in the UTCI heat-stress class, in classes: "
+                        "-1 = one class cooler (e.g. strong -> moderate "
+                        "heat stress), +1 = one class hotter, 0 = the same "
+                        "class")
                 elif units:
                     ov.units = units
                 outs[n] = (ov, fill, [np.inf, -np.inf, 0.0, 0])
@@ -424,8 +447,8 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
             def read(nc, n, it, k):
                 # One level at a time: a whole 3D record of a large cut is
                 # hundreds of MB per array, and four are alive at once.
-                a = np.ma.filled(nc.variables[n][it, k, :, :].astype("f8"),
-                                 np.nan)
+                idx = (it,) if k is None else (it, k)
+                a = np.ma.filled(nc.variables[n][idx].astype("f8"), np.nan)
                 a[a == -9999.0] = np.nan
                 return a
 
@@ -453,7 +476,8 @@ def _diff_netcdf(cfg, kind, sc_path, bs_path, out_path, names_run):
                             acc[1] = max(acc[1], float(d[ok].max()))
                             acc[2] += float(d[ok].sum())
                             acc[3] += int(ok.sum())
-                        ov[q, kz] = np.where(ok, d, fill).astype("f4")
+                        ov[(q,) if zdim is None else (q, kz)] = np.where(
+                            ok, d, fill).astype("f4")
                 debug("[compare] {}: record {}/{} written", kind, q + 1,
                       len(recs))
 
@@ -932,7 +956,8 @@ def stage_compare(cfg, grid):
                             " with the same region and time window"))
         return a, b
 
-    for key, kind in (("voxel_to", "voxel"), ("wind_to", "wind")):
+    for key, kind in (("voxel_to", "voxel"), ("wind_to", "wind"),
+                      ("bio_to", "bio")):
         if not cp.get(key):
             continue
         out = cfg.out_path(cp[key])

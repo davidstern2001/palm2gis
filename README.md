@@ -10,7 +10,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ## Table of contents
 
-- [How it works (the six stages)](#how-it-works-the-six-stages)
+- [How it works (the seven stages)](#how-it-works-the-seven-stages)
 - [Installing and running](#installing-and-running)
 - [Files you get back, and how to load them](#files-you-get-back-and-how-to-load-them)
 - [Configuration](#configuration)
@@ -18,6 +18,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
   - [voxel — the 3D volume in ArcGIS Pro](#voxel--the-3d-volume-in-arcgis-pro)
   - [surfaces — roofs, ground, and walls](#surfaces--roofs-ground-and-walls)
   - [wind — gridded at absolute heights](#wind--gridded-at-absolute-heights)
+  - [bio — thermal comfort as a map](#bio--thermal-comfort-as-a-map)
   - [summary — the scenario at a glance](#summary--the-scenario-at-a-glance)
   - [compare — what the change did](#compare--what-the-change-did)
 - [Command-line reference](#command-line-reference)
@@ -27,7 +28,7 @@ From a PALM run's static driver and NetCDF outputs, `palm2gis` produces georefer
 
 ---
 
-## How it works (the six stages)
+## How it works (the seven stages)
 
 Every run first reads the **static driver** (and optionally the `_p3d` namelist for `nz`/`dz`): it provides the grid geometry, the terrain + building elevation, the domain origin and `origin_time`, and converts the metre-based `region` section into grid index ranges shared by all stages. Then the enabled stages run in order:
 
@@ -37,8 +38,9 @@ Every run first reads the **static driver** (and optionally the `_p3d` namelist 
 | 2 | `surfaces` | Every ground, roof and wall element as a time-enabled 3D quad, every face's normal pointing out of the building: GeoPackage (PolygonZ, mainly QGIS) and File Geodatabase (MultiPatch, local ArcGIS Pro); MultiPatch shapefile (web ArcGIS) |
 | 3 | `wind` | Gridded netCDF at absolute heights with `u`, `v`, `w`, `speed`, `dir_met` per timestep, for ArcGIS's flow / vector-field renderers — one file with every height on its z axis (or one file per height); optionally 3D wind arrows in a GeoPackage at the same heights |
 | 4 | `canopy` | Plant canopy from the static driver: the LAD volume lifted onto absolute heights, as a voxel NetCDF |
-| 5 | `summary` | The scenario at a glance: domain averages per record — air temperature, humidity and wind above the ground outside buildings, thermal comfort indices, surface temperature of ground, roofs and walls — as a CSV table and a PNG dashboard |
-| 6 | `compare` | This run minus a baseline run (trees planted, a green roof, a new building): `delta_<variable>` on the voxel grid, at the wind heights, on every surface element, and the change in every domain average of the summary |
+| 5 | `bio` | PALM's thermal comfort indices (UTCI, PET, perceived temperature, MRT) from the 2D output as a time-enabled 2D netCDF raster in °C, roofs NoData, with the UTCI heat-stress class |
+| 6 | `summary` | The scenario at a glance: domain averages per record — air temperature, humidity and wind above the ground outside buildings, thermal comfort indices, surface temperature of ground, roofs and walls — as a CSV table and a PNG dashboard |
+| 7 | `compare` | This run minus a baseline run (trees planted, a green roof, a new building): `delta_<variable>` on the voxel grid, at the wind heights, on the thermal comfort map, on every surface element, and the change in every domain average of the summary |
 
 Each stage is enabled/disabled in its own config section; the order (and the default for `--stages`) is the `stages:` list.
 
@@ -119,7 +121,8 @@ Everything is written under `project.output_dir`, with the filename given in eac
 | `surfaces.all_elements_multipatch` (`.shp`) | surfaces | **For web ArcGIS.** The same elements as ESRI MultiPatch — what a 3D object scene layer is published from (ArcGIS Pro: Share → Web Layer, or Create 3D Object Scene Layer Content). One feature per element instead of one per element per timestep; each variable and record is its own field. See below |
 | `wind.netcdf` | wind | **One file, every height on its z axis** (m a.s.l.): every level of the voxel's range by default, or those in `wind.netcdf.heights`, `(time, z, y, x)` with `u`, `v`, `w`, `speed`, `dir_met`, for ArcGIS's **flow / vector-field** renderers. Pick the height with the layer's z slider in ArcGIS Pro, or its `multidimensionalDefinition` in the ArcGIS Maps SDK. `per_height: true` writes one file per height instead, in a folder named after the file. A height between two PALM levels is interpolated linearly; cells where either level is inside terrain or a building are NoData. See the recipe below |
 | `summary.file` (`.csv` + `.png`) | summary | **A first look before the 3D layers.** The CSV opens in Excel (one row per record and quantity, plus "all records"); the PNG beside it is the dashboard. See below |
-| `compare.voxel`, `compare.wind` (`.nc`) | compare | **What the change did**, this run minus the baseline: `delta_<variable>` on the same grid as the voxel / wind file, opened the same way. Each carries a symmetric `palm2gis_display_range` (±a) for a diverging ramp centred on no change. See below |
+| `bio.netcdf` (`.nc`) | bio | **Thermal comfort map**: `utci`, `pet`, `perct`, `mrt` (whichever the 2D output holds) and `utci_class` on `(time, y, x)`. ArcGIS Pro: **Add Multidimensional Raster Layer**, pick a variable, step through time with the slider; QGIS opens it as a raster with one band per record |
+| `compare.voxel`, `compare.wind`, `compare.bio` (`.nc`) | compare | **What the change did**, this run minus the baseline: `delta_<variable>` on the same grid as the voxel / wind file, opened the same way. Each carries a symmetric `palm2gis_display_range` (±a) for a diverging ramp centred on no change. See below |
 | `compare.surfaces_gpkg` / `_fgdb` | compare | `delta_<variable>` on every ground, roof and wall element of this run, matched to the baseline's element at the same place, with `matched` = 0 where the baseline has none |
 | `compare.summary` (`.csv` + `.png`) | compare | The change in each domain average per record: scenario mean, baseline mean, change in mean / percentiles / min / max, and both counts |
 | `wind.gpkg` | wind | **3D wind arrows**, layer `wind`: LineStringZ from each grid column along (u, v, w) at the same absolute heights as `wind.netcdf`, with `time`, `z`, `u`, `v`, `w`, `speed_3d`. Readable in a 3D scene (QGIS 3D view, ArcGIS Pro local scene); the time slider steps through the records. See below |
@@ -305,6 +308,18 @@ The two names are different quantities, and only one of them is an air temperatu
 **3D arrows (`wind.gpkg`).** One arrow per grid column (`every_nth_column` thins them), height and record, at the same absolute heights as the netCDF — `wind.netcdf.heights`, or every voxel level, also when `wind.netcdf.file` is null. Each arrow starts at the cell centre at that height and points along (u, v, w), `arrow_length_per_ms` metres per m/s (default 2). Columns inside terrain or a building at that height get no arrow. Fields: `time`, `z` (m a.s.l.), `u`, `v`, `w` and `speed_3d` = √(u² + v² + w²). The arrow is built in PALM's grid and transformed exactly into `project.output_crs`, so it keeps its metre length; `u` and `v` are turned to that CRS's east and north. At full resolution the layer has columns × heights × records arrows (a 1 m grid gives one per square metre per height per record) and the run warns above two million — raise `every_nth_column` for overviews. `wind.heights_above_surface` (the heights above the ground of the pre-0.29 layer) and `gpkg.arrows_3d` / `gpkg.tilt_with_w` are ignored with a note.
 
 
+### bio — thermal comfort as a map
+
+PALM's biometeorological indices from the 2D xy output (`input.data_2d`) — whichever of `bio_utci*`, `bio_pet*`, `bio_perct*`, `bio_mrt*` it holds — as one netCDF raster on `(time, y, x)`, named `utci`, `pet`, `perct` and `mrt`, in °C (the scale they are defined on, so `advanced.units` does not apply), in absolute coordinates of the output CRS like every other layer. `bio.indices: [utci, pet]` keeps only those.
+
+PALM computes the indices at its biometeorology level just above the local surface, which on a building is the roof. Those columns are NoData, as in the summary, so the map shows where people are. With UTCI, `utci_class` holds the UTCI heat-stress class of each cell: −5 extreme cold stress, −4 very strong, −3 strong, −2 moderate, −1 slight cold stress, **0 no thermal stress (9–26 °C)**, 1 moderate (26–32), 2 strong (32–38), 3 very strong (38–46), 4 extreme heat stress (above 46 °C). It is the layer to classify for "where is it strong heat stress at 15:00?".
+
+```yaml
+bio:
+    netcdf:
+        file: '{name}_bio.nc'
+```
+
 ### summary — the scenario at a glance
 
 A CSV table and a PNG dashboard of domain averages, one set per selected record, so the scenario can be judged before any 3D layer is opened. Each part comes from the input that holds it; a part whose input is not given is left out.
@@ -329,6 +344,8 @@ compare:
         file: '{name}_minus_baseline_voxel.nc'
     wind:
         file: '{name}_minus_baseline_wind.nc'
+    bio:
+        file: '{name}_minus_baseline_bio.nc'
     surfaces_gpkg:
         file: '{name}_minus_baseline_surfaces.gpkg'
     surfaces_fgdb:
@@ -337,7 +354,7 @@ compare:
         file: '{name}_minus_baseline_summary.csv'
 ```
 
-A relative `baseline` path is read from the folder of the scenario's config file — not from `project.root`, since the two runs' data usually live in different places while their configs sit side by side in `config/`. Run palm2gis on the baseline config first, then on the scenario: the scenario writes its own outputs, then subtracts the baseline's. `--stages compare` redoes only the comparison. Each output needs the matching product in **both** configs (`voxel.netcdf.file`, a one-file `wind.netcdf.file`, `surfaces.all_elements_gpkg.file`, `summary.file`); one the baseline does not make, or has not written yet, stops the stage with a message saying which.
+A relative `baseline` path is read from the folder of the scenario's config file — not from `project.root`, since the two runs' data usually live in different places while their configs sit side by side in `config/`. Run palm2gis on the baseline config first, then on the scenario: the scenario writes its own outputs, then subtracts the baseline's. `--stages compare` redoes only the comparison. Each output needs the matching product in **both** configs (`voxel.netcdf.file`, a one-file `wind.netcdf.file`, `bio.netcdf.file`, `surfaces.all_elements_gpkg.file`, `summary.file`); one the baseline does not make, or has not written yet, stops the stage with a message saying which.
 
 **It works on palm2gis's own outputs, not on raw PALM output**, so both runs have been through the same code: velocities destaggered to cell centres, temperatures converted, region and time window cut, terrain and buildings NoData. Destaggering is linear, so the difference of two destaggered fields is the destaggered difference; a speed is not, which is why `delta_speed` is the change in each run's speed (as each product computes it), not the length of the change in the wind vector — a wind that turns without slowing has `delta_speed` = 0 but a non-zero `delta_u` / `delta_v`.
 
@@ -346,6 +363,7 @@ A relative `baseline` path is read from the folder of the scenario's config file
 - **NoData**: a cell that is NoData in either run is NoData in the difference: terrain, and a building that exists in only one of them. The log counts those cells.
 - **Surfaces** are matched by place and orientation, not by element index, which shifts as soon as the buildings differ. A face of this run with no counterpart (the walls of a new building) is kept with empty differences and `matched` = 0; faces only the baseline has are counted in the log. The GeoPackage's QGIS style is a blue–white–red ramp symmetric around zero.
 - **Temperature changes** are in **K** (1 K of change = 1 °C of change) with CF `units_metadata = "temperature: difference"`, so no reader adds the 273.15 offset of an absolute temperature. Both configs must use the same `advanced.units`.
+- **Thermal comfort** (`compare.bio`): `delta_utci`, `delta_pet`, … in K on the 2D map, NoData on the roofs of either run, and `delta_utci_class`: how many UTCI heat-stress classes each place moved — −1 where strong heat stress became moderate, 0 where the class stayed. Classify it with a few discrete colours rather than a ramp.
 - **Wind direction**: `delta_dir_met` is the turn in degrees, −180 … 180, clockwise positive; NoData where either run is below 0.2 m/s, where a direction is noise.
 - **Summary**: per record and quantity, the scenario and baseline means, the change in mean, p05, p50, p95, min and max (the change in each statistic, not a statistic of a change), and both counts. If the buildings differ, the outdoor area differs too, so those means are over different cells — the `n` columns show it; the voxel and surface differences are cell by cell. The PNG plots the change in each mean over time.
 - **Reruns**: like every output, a difference file is kept when it exists. If either run's product was rewritten after it, the run warns that it is older than its inputs; `--overwrite` redoes it.

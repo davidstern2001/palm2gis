@@ -1660,11 +1660,34 @@ def verify_compare(tmp, pipeline_main):
             v[:] = np.concatenate([th[:, idx] + plus,
                                    np.full((NT, extra), 300.0)], axis=1)
 
+    # 2D bio output: UTCI 30, 31, 32 degC outdoors in the baseline (moderate,
+    # moderate, strong heat stress), 2 K less in the scenario (all
+    # moderate), 50 on the roofs - which must not reach the map.
+    with Dataset(tmp / "test_static") as st:
+        roof = np.ma.filled(st["buildings_2d"][:], 0.0) > 0
+    for name, off in (("test_2d_cmp", 0.0), ("test_2d_scn", -2.0)):
+        with Dataset(tmp / name, "w", format="NETCDF4") as nc:
+            nc.createDimension("time", NT)
+            nc.createDimension("zu1_xy", 1)
+            nc.createDimension("y", NY)
+            nc.createDimension("x", NX)
+            nc.createVariable("time", "f8", ("time",))[:] = [0.0, 600.0,
+                                                             1200.0]
+            nc.createVariable("zu1_xy", "f4", ("zu1_xy",))[:] = [1.0]
+            for var, val in (("bio_utci*_xy", 30.0), ("bio_pet*_xy", 35.0)):
+                v = nc.createVariable(var, "f4",
+                                      ("time", "zu1_xy", "y", "x"),
+                                      fill_value=-9999.0)
+                v.units = "degree_C"
+                for t in range(NT):
+                    v[t, 0] = np.where(roof, 50.0, val + t + off)
+
     common = f"""\
 input:
     static_driver: {{static}}
     data_3d: {{data_3d}}
     surface_data: {{surf}}
+    data_2d: {{d2}}
     crs: "{CRS}"
 region:
     height_above_surface: 10
@@ -1677,6 +1700,8 @@ wind:
 surfaces:
     variables: [theta_surface, t_surface]
     all_elements_gpkg: {{{{file: '{{{{name}}}}_surfaces.gpkg'}}}}
+bio:
+    netcdf: {{{{file: '{{{{name}}}}_bio.nc'}}}}
 summary:
     file: '{{{{name}}}}_summary.csv'
     wind_heights: [2, 4]
@@ -1687,12 +1712,13 @@ advanced:
     base.write_text("project: {name: base, output_dir: ./out_cmp_base}\n"
                     + common.format(static="test_static",
                                     data_3d="test_3d", surf="test_surf_cmp",
-                                    x=""))
+                                    d2="test_2d_cmp", x=""))
     compare = """\
 compare:
     baseline: {}
     voxel: {{file: '{{name}}_minus_base_voxel.nc'}}
     wind: {{file: '{{name}}_minus_base_wind.nc'}}
+    bio: {{file: '{{name}}_minus_base_bio.nc'}}
     surfaces_gpkg: {{file: '{{name}}_minus_base_surfaces.gpkg'}}
     surfaces_fgdb: {{file: '{{name}}_minus_base_surfaces.gdb'}}
     summary: {{file: '{{name}}_minus_base_summary.csv'}}
@@ -1701,7 +1727,8 @@ compare:
     scn.write_text("project: {name: scn, output_dir: ./out_cmp_scn}\n"
                    + common.format(static="test_static_scn",
                                    data_3d="test_3d_scn",
-                                   surf="test_surf_scn", x="")
+                                   surf="test_surf_scn", d2="test_2d_scn",
+                                   x="")
                    + compare.format(base.name))
     logf = tmp / "compare_run.log"
 
@@ -1712,7 +1739,7 @@ compare:
     rc_b = run(base)
     rc = run(scn)
     out = tmp / "out_cmp_scn"
-    names = ("voxel.nc", "wind.nc", "surfaces.gpkg", "surfaces.gdb",
+    names = ("voxel.nc", "wind.nc", "bio.nc", "surfaces.gpkg", "surfaces.gdb",
              "summary.csv", "summary.png")
     paths = {n: out / "scn_minus_base_{}".format(n) for n in names}
     check(rc_b == 0 and rc == 0 and all(p.exists() for p in paths.values()),
@@ -1769,6 +1796,35 @@ compare:
           "compare: wind differences at both heights, direction change "
           "within -180 .. 180", failures)
 
+    # -- bio (2D) ----------------------------------------------------------
+    with Dataset(tmp / "out_cmp_base" / "base_bio.nc") as nc:
+        utci = np.ma.filled(nc["utci"][:], np.nan)
+        ucls = np.ma.filled(nc["utci_class"][:], np.nan)
+        b_dims = nc["utci"].dimensions
+        b_units = nc["utci"].units
+        b_crs = nc["utci"].grid_mapping == "crs" and "x" in nc.variables
+    check(b_dims == ("time", "y", "x") and b_units == "degC" and b_crs
+          and np.isnan(utci[:, roof]).all()
+          and np.allclose(utci[:, ~roof], [[30.0], [31.0], [32.0]])
+          and np.allclose(ucls[:, ~roof], [[1.0], [1.0], [2.0]]),
+          "bio: UTCI as a (time, y, x) map in degC, roofs NoData, the UTCI "
+          "heat-stress class beside it", failures)
+    with Dataset(paths["bio.nc"]) as nc:
+        du = np.ma.filled(nc["delta_utci"][:], np.nan)
+        dc = np.ma.filled(nc["delta_utci_class"][:], np.nan)
+        dp = np.ma.filled(nc["delta_pet"][:], np.nan)
+        du_units = nc["delta_utci"].units
+    # Roofs in either run: the scenario's new building too.
+    either = roof.copy()
+    either[new_bld] = True
+    check(np.allclose(du[:, ~either], -2.0) and np.isnan(du[:, either]).all()
+          and np.allclose(dp[:, ~either], -2.0) and du_units == "K"
+          and np.allclose(dc[:, ~either], [[0.0], [0.0], [-1.0]]),
+          "compare: delta_utci = -2 K outdoors, NoData on roofs of either "
+          "run; "
+          "delta_utci_class = -1 where strong became moderate heat "
+          "stress", failures)
+
     # -- surfaces ----------------------------------------------------------
     import pyogrio
     g = pyogrio.read_dataframe(paths["surfaces.gpkg"], layer="surfaces")
@@ -1803,6 +1859,7 @@ compare:
                      "\n" + common.format(static="test_static",
                                           data_3d="test_3d",
                                           surf="test_surf_cmp",
+                                          d2="test_2d_cmp",
                                           x="x: [4, 30]"))
     run(other, "--stages", "voxel")
     bad = tmp / "config_cmp_bad.yaml"

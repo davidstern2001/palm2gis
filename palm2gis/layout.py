@@ -52,8 +52,10 @@ SCHEMA = {
     "canopy": {"enabled": None, "lad_netcdf": _OUT_FILE},
     "summary": {"enabled": None, "file": None, "height": None,
                 "wind_heights": None, "time_zone": None},
+    "bio": {"enabled": None, "indices": None, "netcdf": _OUT_FILE},
     "compare": {"enabled": None, "baseline": None, "voxel": _OUT_FILE,
-                "wind": _OUT_FILE, "surfaces_gpkg": _OUT_FILE,
+                "wind": _OUT_FILE, "bio": _OUT_FILE,
+                "surfaces_gpkg": _OUT_FILE,
                 "surfaces_fgdb": _OUT_FILE, "summary": _OUT_FILE},
     "advanced": {
         # Subsections (0.25 onwards).
@@ -203,7 +205,8 @@ _EXTENSIONS = {"netcdf": ".nc", "lad_netcdf": ".nc", "gpkg": ".gpkg",
                "all_elements_gpkg": ".gpkg", "all_elements_fgdb": ".gdb",
                "all_elements_multipatch": ".shp", "summary": ".csv",
                # compare.<output>
-               "voxel": ".nc", "wind": ".nc", "surfaces_gpkg": ".gpkg",
+               "voxel": ".nc", "wind": ".nc", "bio": ".nc",
+               "surfaces_gpkg": ".gpkg",
                "surfaces_fgdb": ".gdb"}
 
 
@@ -595,6 +598,23 @@ def translate(user):
         if cn_on:
             notes.append("canopy: no lad_netcdf.file set - stage skipped.")
 
+    # -- bio -----------------------------------------------------------------
+    bo = user.get("bio")
+    bo_on = _enabled(bo, "bio")
+    bo_file = _file((bo or {}).get("netcdf"), name, "bio.netcdf")
+    if bo_on and bo_file:
+        if not inp.get("data_2d"):
+            raise LayoutError("bio needs input.data_2d: PALM's 2D xy output "
+                              "with the bio quantities (bio_utci*, ...).")
+        out["bio"] = {"enabled": True, "file_from": inp["data_2d"],
+                      "file_to": bo_file,
+                      "indices": [i.lower() for i in
+                                  _names(bo.get("indices"), "bio.indices")]}
+    else:
+        out["bio"] = {"enabled": False}
+        if bo_on and bo is not None:
+            notes.append("bio: no netcdf.file set - stage skipped.")
+
     # -- summary -------------------------------------------------------------
     sm = user.get("summary")
     sm_on = _enabled(sm, "summary")
@@ -631,8 +651,8 @@ def translate(user):
     cp = user.get("compare")
     cp_on = _enabled(cp, "compare")
     cp_files = {k: _file((cp or {}).get(k), name, f"compare.{k}")
-                for k in ("voxel", "wind", "surfaces_gpkg", "surfaces_fgdb",
-                          "summary")}
+                for k in ("voxel", "wind", "bio", "surfaces_gpkg",
+                          "surfaces_fgdb", "summary")}
     if cp_on and any(cp_files.values()):
         base = cp.get("baseline")
         if not base or not isinstance(base, str):
@@ -711,6 +731,9 @@ MESSAGE_NAMES = {
     "compare.surfaces_gpkg_to": "compare.surfaces_gpkg",
     "compare.surfaces_fgdb_to": "compare.surfaces_fgdb",
     "compare.summary_to": "compare.summary",
+    "compare.bio_to": "compare.bio",
+    "bio.file_from": "input.data_2d",
+    "bio.file_to": "bio.netcdf.file",
     "voxel.file_to": "voxel.netcdf.file",
     "wind.grid_to (one file, not per height)":
         "wind.netcdf.file (one file: per_height false)",

@@ -17,7 +17,8 @@ log = get_logger()
 # ------------------------------
 # 1. STAGE REGISTRY
 # ------------------------------
-STAGES = ("voxel", "surfaces", "wind", "canopy", "summary", "compare")
+STAGES = ("voxel", "surfaces", "wind", "canopy", "bio", "summary",
+          "compare")
 
 # ------------------------------
 # 2. DEFAULTS
@@ -307,6 +308,15 @@ DEFAULTS = {
         "write_volume": True,
         "volume_to": None,         # null -> <prefix>lad_3d.nc
     },
+    # PALM's biometeorological indices (UTCI, PET, perceived temperature,
+    # MRT) from the 2D xy output as a time-enabled 2D netCDF raster, with
+    # roofs NoData and the UTCI heat-stress class (palm2gis/steps/bio.py).
+    "bio": {
+        "enabled": False,
+        "file_from": None,         # DATA_2D_XY*_NETCDF* (bio_* quantities)
+        "file_to": None,           # output .nc
+        "indices": [],             # utci / pet / perct / mrt; [] = all
+    },
     # Domain averages per record: a CSV and a PNG dashboard beside it.
     "summary": {
         "enabled": False,
@@ -326,6 +336,7 @@ DEFAULTS = {
         "baseline": None,          # the baseline run's palm2gis config
         "voxel_to": None,          # .nc: delta_<var> of the voxel file
         "wind_to": None,           # .nc: delta_u/v/w/speed/dir_met
+        "bio_to": None,            # .nc: delta_utci, ..., delta_utci_class
         "surfaces_gpkg_to": None,  # .gpkg: delta_<var> per element
         "surfaces_fgdb_to": None,  # .gdb: the same as MultiPatch
         "summary_to": None,        # .csv (+ .png): change in the averages
@@ -755,6 +766,19 @@ class Config:
                     or c["surfaces"]["derive_t_surface"]):
                 raise ConfigError("surfaces.variables must list at least "
                                   "one variable.")
+        bo = c["bio"]
+        if bo["enabled"]:
+            for key in ("file_from", "file_to"):
+                if not bo[key]:
+                    raise ConfigError(f"bio.{key} is required when "
+                                      "bio.enabled: true.")
+            from .steps.bio import INDICES
+            bad = [i for i in (bo["indices"] or [])
+                   if str(i).lower() not in INDICES]
+            if bad:
+                raise ConfigError("bio.indices: {} unknown - choose from {}."
+                                  .format(", ".join(map(str, bad)),
+                                          ", ".join(INDICES)))
         sm = c["summary"]
         if sm["enabled"]:
             if not sm["file_to"]:
